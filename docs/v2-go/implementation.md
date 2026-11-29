@@ -131,6 +131,13 @@ go test ./...
 go vet ./...
 ```
 
+CI：
+
+- [`.github/workflows/go.yml`](../../.github/workflows/go.yml) 在 Go/模板/skill 相关路径的 push 和 pull_request 上运行。
+- `test` job：`go build ./...`、`go vet ./...`、`go test -race -count=1 ./...`。
+- `build` job：矩阵构建 `linux/amd64`、`linux/arm64`、`darwin/amd64`、`darwin/arm64`、`windows/amd64`，产物上传为 `md2x-go-<os>-<arch>` artifact。
+- tag `v*` 触发同一 workflow，产物保留 7 天；GitHub Release 仍由原有 Rust/Tauri 的 `build.yml` 负责，本 workflow 不重复创建 Release。
+
 测试覆盖：
 
 - `internal/render`：Markdown 基线（标题、Mermaid、图片内联、TOC、无残留占位符）、链接改写、三套内置模板、缺 `{{BODY}}` 的模板报错。
