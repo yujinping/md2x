@@ -27,3 +27,7 @@ outputs/
 
 # Agent workspace memory (local only)
 .workbuddy/
+
+# Go build/test caches (workspace-local)
+.gocache/
+bin/

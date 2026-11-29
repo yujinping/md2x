@@ -1,0 +1,62 @@
+package render
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/yujinping/md2x/internal/dbml"
+)
+
+// IsDBML reports whether name has the DBML extension.
+func IsDBML(name string) bool {
+	return strings.EqualFold(filepath.Ext(name), ".dbml")
+}
+
+// File renders one supported source file. The format is chosen by extension:
+// .dbml becomes a schema page, everything else is treated as Markdown.
+func File(path string, opts Options) (*Result, error) {
+	if IsDBML(path) {
+		return DBMLFile(path, opts)
+	}
+	return MarkdownFile(path, opts)
+}
+
+// DBMLFile renders one .dbml file from disk.
+func DBMLFile(path string, opts Options) (*Result, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return DBML(raw, path, opts)
+}
+
+// DBML renders DBML bytes as a self-contained schema page.
+func DBML(src []byte, name string, opts Options) (*Result, error) {
+	schema, err := dbml.Parse(src)
+	if err != nil {
+		return nil, fmt.Errorf("dbml: %w", err)
+	}
+	out, err := dbml.Render(schema, name, dbml.Options{Title: opts.Title, Theme: opts.Theme})
+	if err != nil {
+		return nil, err
+	}
+	stats := out.Stats
+	return &Result{
+		HTML:     out.HTML,
+		Title:    out.Title,
+		Kind:     "dbml",
+		Warnings: out.Warnings,
+		Tables:   stats.Tables,
+		Refs:     stats.Refs,
+	}, nil
+}
+
+// Bytes renders Markdown bytes with a synthetic source name.
+func Bytes(src []byte, name string, opts Options) (*Result, error) {
+	if IsDBML(name) {
+		return DBML(src, name, opts)
+	}
+	return Markdown(src, name, opts)
+}

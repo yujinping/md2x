@@ -1,0 +1,332 @@
+package render
+
+import (
+	"bytes"
+	"compress/gzip"
+	"encoding/base64"
+	"fmt"
+	"html"
+	"io"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+
+	cjkfriendly "github.com/tats-u/goldmark-cjk-friendly"
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/extension"
+	"github.com/yuin/goldmark/parser"
+	ghtml "github.com/yuin/goldmark/renderer/html"
+	md2x "github.com/yujinping/md2x"
+	"gopkg.in/yaml.v3"
+)
+
+var (
+	frontMatterRE = regexp.MustCompile(`(?s)\A---\r?\n(.*?)\r?\n---\r?\n?`)
+	mermaidRE     = regexp.MustCompile(`(?s)<pre><code class="language-mermaid">(.*?)</code></pre>`)
+	mermaidDivRE  = regexp.MustCompile(`(?s)<div class="mermaid">(.*?)</div>`)
+	imgRE         = regexp.MustCompile(`(?s)<img\b([^>]*?)\bsrc=(["'])(.*?)["']([^>]*)>`)
+	mdLinkRE      = regexp.MustCompile(`(?i)(<a\b[^>]*?\bhref=["'])([^"'#?]+)(\.(?:md|markdown))((?:[?#][^"']*)?)(["'])`)
+	leadingH1RE   = regexp.MustCompile(`(?s)\A\s*<h1[^>]*>(.*?)</h1>`)
+)
+
+// Markdown renders Markdown bytes into a complete, self-contained HTML file.
+// name is used for the title fallback and, when BaseDir is empty, to resolve
+// relative assets.
+func Markdown(src []byte, name string, opts Options) (*Result, error) {
+	src = bytes.TrimPrefix(src, []byte("\xef\xbb\xbf"))
+
+	front, body := splitFrontMatter(src)
+	title := strings.TrimSpace(opts.Title)
+	if title == "" {
+		if v, ok := front["title"]; ok {
+			title = strings.TrimSpace(fmt.Sprint(v))
+		}
+	}
+
+	baseDir := opts.BaseDir
+	if baseDir == "" {
+		if name == "-" || name == "" {
+			baseDir = "."
+		} else {
+			baseDir = filepath.Dir(name)
+		}
+	}
+
+	md := goldmark.New(
+		goldmark.WithExtensions(
+			extension.GFM,
+			extension.Footnote,
+			cjkfriendly.CJKFriendlyEmphasis,
+		),
+		goldmark.WithParserOptions(parser.WithAutoHeadingID()),
+		goldmark.WithRendererOptions(ghtml.WithUnsafe()),
+	)
+	var buf bytes.Buffer
+	if err := md.Convert(body, &buf); err != nil {
+		return nil, fmt.Errorf("markdown: %w", err)
+	}
+	out := buf.String()
+
+	warnings := make([]string, 0, 4)
+	out, warnings = inlineImages(out, baseDir, warnings)
+	if opts.RewriteLinks {
+		out = rewriteMarkdownLinks(out)
+	}
+
+	hasMermaid := false
+	if loc := mermaidRE.FindStringSubmatchIndex(out); loc != nil {
+		hasMermaid = true
+		out = mermaidRE.ReplaceAllString(out, `<div class="mermaid">$1</div>`)
+	}
+
+	leadingText, leadingEnd := leadingH1(out)
+	if title == "" && leadingText != "" {
+		title = leadingText
+	}
+	if title == "" {
+		title = titleFromName(name)
+	}
+
+	tpl, err := LoadTemplate(opts.Template)
+	if err != nil {
+		return nil, err
+	}
+	// The built-in templates print {{TITLE}} above the body. Drop a leading H1
+	// that merely repeats it, otherwise the page shows the same title twice.
+	if leadingEnd > 0 && strings.Contains(tpl.HTML, "{{TITLE}}") && sameHeading(leadingText, title) {
+		out = strings.TrimLeft(out[leadingEnd:], "\r\n\t ")
+	}
+
+	out, toc, headings := buildTOC(out)
+
+	to := TemplateOptions{
+		Title:      title,
+		Theme:      opts.Theme,
+		FullWidth:  opts.FullWidth,
+		Vars:       opts.Vars,
+		TOC:        toc,
+		HasMermaid: hasMermaid,
+	}
+	if hasMermaid {
+		js, elk, err := mermaidJS(string(body))
+		if err != nil {
+			warnings = append(warnings, "mermaid runtime unavailable: "+err.Error())
+			// Leave the original fenced block visible rather than a blank div.
+			out = mermaidDivRE.ReplaceAllString(out, `<pre><code class="language-mermaid">$1</code></pre>`)
+			to.HasMermaid = false
+		} else {
+			to.MermaidJS = js
+			to.MermaidELK = elk
+		}
+	}
+
+	full, err := FillTemplate(tpl, out, to)
+	if err != nil {
+		return nil, err
+	}
+	return &Result{
+		HTML:       []byte(full),
+		Title:      title,
+		Kind:       "markdown",
+		Warnings:   warnings,
+		HasMermaid: hasMermaid,
+		Headings:   headings,
+	}, nil
+}
+
+// MarkdownFile renders one .md file from disk.
+func MarkdownFile(path string, opts Options) (*Result, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if opts.BaseDir == "" {
+		opts.BaseDir = filepath.Dir(path)
+	}
+	return Markdown(raw, path, opts)
+}
+
+func splitFrontMatter(src []byte) (map[string]any, []byte) {
+	meta := map[string]any{}
+	m := frontMatterRE.FindSubmatchIndex(src)
+	if m == nil {
+		return meta, src
+	}
+	var parsed map[string]any
+	if yaml.Unmarshal(src[m[2]:m[3]], &parsed) == nil && parsed != nil {
+		meta = parsed
+	}
+	return meta, src[m[1]:]
+}
+
+func leadingH1(doc string) (string, int) {
+	m := leadingH1RE.FindStringSubmatchIndex(doc)
+	if m == nil {
+		return "", 0
+	}
+	inner := doc[m[2]:m[3]]
+	text := strings.TrimSpace(html.UnescapeString(tagRE.ReplaceAllString(inner, "")))
+	return text, m[1]
+}
+
+func sameHeading(a, b string) bool {
+	norm := func(s string) string { return strings.Join(strings.Fields(strings.TrimSpace(s)), " ") }
+	return a != "" && norm(a) == norm(b)
+}
+
+func titleFromName(name string) string {
+	if name == "" || name == "-" {
+		return "Untitled"
+	}
+	base := filepath.Base(name)
+	ext := filepath.Ext(base)
+	base = strings.TrimSuffix(base, ext)
+	if base == "" || base == "." {
+		base = filepath.Base(filepath.Dir(name))
+	}
+	return base
+}
+
+func inlineImages(doc, baseDir string, warnings []string) (string, []string) {
+	const maxBytes = 25 << 20
+	seen := map[string]string{}
+	out := imgRE.ReplaceAllStringFunc(doc, func(tag string) string {
+		m := imgRE.FindStringSubmatch(tag)
+		if len(m) != 5 {
+			return tag
+		}
+		rawURL := strings.TrimSpace(m[3])
+		if rawURL == "" || strings.HasPrefix(rawURL, "#") || strings.HasPrefix(rawURL, "//") {
+			return tag
+		}
+		u, err := url.Parse(rawURL)
+		if err == nil && (u.Scheme != "" || u.Host != "") {
+			return tag
+		}
+		clean := rawURL
+		if i := strings.IndexAny(clean, "?#"); i >= 0 {
+			clean = clean[:i]
+		}
+		if decoded, err := url.PathUnescape(clean); err == nil {
+			clean = decoded
+		}
+		if clean == "" {
+			return tag
+		}
+		path := clean
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(baseDir, filepath.FromSlash(clean))
+		}
+		if data, ok := seen[path]; ok {
+			return `<img` + m[1] + `src="` + data + `"` + m[4] + `>`
+		}
+		info, err := os.Stat(path)
+		if err != nil || info.IsDir() {
+			warnings = append(warnings, "image not found: "+clean)
+			return tag
+		}
+		if info.Size() > maxBytes {
+			warnings = append(warnings, fmt.Sprintf("image skipped (>25MB): %s", clean))
+			return tag
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			warnings = append(warnings, "image unreadable: "+clean)
+			return tag
+		}
+		mimeType := mimeByExt(path)
+		if mimeType == "" {
+			warnings = append(warnings, "unsupported image type: "+clean)
+			return tag
+		}
+		uri := "data:" + mimeType + ";base64," + base64.StdEncoding.EncodeToString(data)
+		seen[path] = uri
+		return `<img` + m[1] + `src="` + uri + `"` + m[4] + `>`
+	})
+	return out, warnings
+}
+
+func rewriteMarkdownLinks(doc string) string {
+	return mdLinkRE.ReplaceAllStringFunc(doc, func(tag string) string {
+		m := mdLinkRE.FindStringSubmatch(tag)
+		if len(m) != 6 {
+			return tag
+		}
+		raw := strings.TrimSpace(m[2])
+		if raw == "" || strings.HasPrefix(raw, "//") || strings.Contains(raw, ":") {
+			return tag
+		}
+		return m[1] + m[2] + m[3] + ".html" + m[4] + m[5]
+	})
+}
+
+func mimeByExt(path string) string {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".png":
+		return "image/png"
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".gif":
+		return "image/gif"
+	case ".svg":
+		return "image/svg+xml"
+	case ".webp":
+		return "image/webp"
+	case ".avif":
+		return "image/avif"
+	case ".bmp":
+		return "image/bmp"
+	case ".ico":
+		return "image/x-icon"
+	default:
+		return ""
+	}
+}
+
+var (
+	mermaidOnce sync.Once
+	mermaidData string
+	mermaidErr  error
+	elkOnce     sync.Once
+	elkData     string
+	elkErr      error
+)
+
+func mermaidJS(source string) (string, string, error) {
+	mermaidOnce.Do(func() {
+		mermaidData, mermaidErr = gunzipAsset("templates/assets/mermaid.min.js.gz")
+	})
+	if mermaidErr != nil {
+		return "", "", mermaidErr
+	}
+	elk := ""
+	if strings.Contains(source, "elk") {
+		elkOnce.Do(func() {
+			elkData, elkErr = gunzipAsset("templates/assets/mermaid-layout-elk.min.js.gz")
+		})
+		if elkErr == nil {
+			elk = elkData
+		}
+	}
+	return mermaidData, elk, nil
+}
+
+func gunzipAsset(name string) (string, error) {
+	raw, err := md2x.Assets.ReadFile(name)
+	if err != nil {
+		return "", err
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(raw))
+	if err != nil {
+		return "", err
+	}
+	defer zr.Close()
+	b, err := io.ReadAll(zr)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
