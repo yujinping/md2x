@@ -106,7 +106,7 @@ jobs:
           ls -lh dist
 
       - name: Upload CLI
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: md2x-go-${{ matrix.goos }}-${{ matrix.goarch }}
           path: dist/md2x-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}
