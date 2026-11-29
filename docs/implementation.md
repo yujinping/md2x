@@ -1,8 +1,8 @@
-# md2x v2：Go 第一版实现说明
+# md2x：Go 实现说明
 
-> 状态：第一版可运行（2026-11-30，分支 `feat/go-v2`）
+> 状态：第一版可运行（2026-11-30，已合并到 `main`）
 > 范围：Markdown + DBML + Mermaid，HTML-only；不做 Word/PDF，不做 Web UI/MCP。
-> 更早的方案讨论保留在工作区 `docs/v2-go/design.md`（未纳入本次 Go 提交）；本文只记录**实际落地结果**与验收方式。
+> Rust/Tauri 1.6.0 已归档在 tag `archive/rust-v1.6.0`；本文只记录 Go 版的**实际落地结果**与验收方式。
 
 ## 1. 这一版做了什么
 
@@ -12,7 +12,7 @@
 2. **`preview`**：一条命令把单个文件或整个文件夹渲染到固定缓存目录，并打开系统浏览器；支持 `--json` 与 `--no-open`，不启动 HTTP 服务。
 3. **md2x skill**：`skills/md2x/SKILL.md`，让 AI 客户端把「预览这个文件/文件夹」翻译成 CLI 调用；可用 `md2x skill install` 安装。
 
-不包含：Rust 代码的删除、Tauri GUI、`serve`/SSE/token、MCP server、Word/PDF 转换、编辑器式 Web UI。
+不包含：Tauri GUI、`serve`/SSE/token、MCP server、Word/PDF 转换、编辑器式 Web UI。Rust/Tauri 代码已从 `main` 删除，归档在 tag `archive/rust-v1.6.0`。
 
 ## 2. 代码结构
 
@@ -35,7 +35,7 @@ internal/preview/preview.go    缓存目录、文件夹递归、静态 index、�
 skills/md2x/SKILL.md           Agent Skill
 ```
 
-模板与 Mermaid 仍复用仓库根目录的 `templates/`：`go:embed` 只能引用当前目录及子目录，所以 `assets.go` 放在模块根，通过 `md2x.Assets` 暴露给 `internal/render`。
+模板与 Mermaid 复用仓库根目录的 `templates/`：`go:embed` 只能引用当前目录及子目录，所以 `assets.go` 放在模块根，通过 `md2x.Assets` 暴露给 `internal/render`。
 
 ## 3. 命令与 JSON 契约
 
@@ -133,10 +133,10 @@ go vet ./...
 
 CI：
 
-- [`.github/workflows/go.yml`](../../.github/workflows/go.yml) 在 Go/模板/skill 相关路径的 push 和 pull_request 上运行。
+- [`.github/workflows/go.yml`](../.github/workflows/go.yml) 在 Go/模板/skill 相关路径的 push 和 pull_request 上运行。
 - `test` job：`go build ./...`、`go vet ./...`、`go test -race -count=1 ./...`。
 - `build` job：矩阵构建 `linux/amd64`、`linux/arm64`、`darwin/amd64`、`darwin/arm64`、`windows/amd64`，产物上传为 `md2x-go-<os>-<arch>` artifact。
-- tag `v*` 触发同一 workflow，产物保留 7 天；GitHub Release 仍由原有 Rust/Tauri 的 `build.yml` 负责，本 workflow 不重复创建 Release。
+- tag `v*` 触发同一 workflow，产物保留 7 天；当前不自动创建 GitHub Release。
 
 测试覆盖：
 
@@ -145,18 +145,16 @@ CI：
 - `internal/preview`：文件夹递归、`.git` 跳过、`.md` 链接改写、静态 index、单文件稳定缓存路径、无支持文件报错。
 - `cmd/md2x`：位置参数前后混排、类型识别、默认输出、`render --json` 成功/失败契约。
 
-基线产物：
+基线验证：
 
-- `docs/v2-go/baseline/out/a.html`：Rust 参考输出（323KB，Mermaid 已烘焙成 SVG）。
-- `docs/v2-go/baseline/out/a-go.html`：Go 输出（约 3.6MB，Mermaid 运行时内联；功能等价，视觉为客户端渲染）。
-- `docs/v2-go/baseline/out/schema-go.html`：Go DBML 输出（约 34KB）。
-- `docs/v2-go/baseline/out/schema.html`：Rust 参考输出。
+- Markdown/DBML 测试使用 `internal/render/testdata/` 与 `internal/dbml/testdata/` 中的固定样本，干净 checkout 可直接跑。
+- 需要人工检查时，可执行 `md2x render internal/render/testdata/a.md -o /tmp/a-go.html` 与 `md2x render internal/dbml/testdata/schema.dbml -o /tmp/schema-go.html`。
 
 ## 6. 已知差距 / 下一步
 
 1. **Mermaid 体积**：客户端方案让含图文档从 323KB 变成约 3.6MB。后续可选：构建时用 headless Chrome 烘焙 SVG，或按需 CDN/外链运行时；当前优先离线与零 Chrome 依赖。
 2. **DBML 布局**：v1 是确定性分层布局；大 schema 的美观度不如 dagre/ELK。可按需引入布局库或增加手工坐标。
-3. **字体/模板保真**：Markdown 的排版依赖模板与系统字体；Rust 基线的像素级对比尚未做自动化。`sample`/`paper` 也没有 highlight.js，需要语法着色时用 `docs` 模板。
+3. **字体/模板保真**：Markdown 的排版依赖模板与系统字体；与归档的 Rust 输出做像素级对比尚未自动化。`sample`/`paper` 也没有 highlight.js，需要语法着色时用 `docs` 模板。
 4. **MCP**：本版未实现；CLI + skill 已覆盖 AI 调用面，后续可按官方 Go SDK 加薄适配。
 5. **文件夹资源**：图片已内联；PDF/附件等非图片相对链接尚未复制到缓存目录。
 6. **发布**：版本号暂为 `2.0.0-dev`；跨平台二进制、Homebrew/npm 分发、`md2x skill install` 的默认目录约定待定。
@@ -169,4 +167,4 @@ CI：
 - [x] `md2x preview <dir> --json --no-open` 生成稳定 `index.html`，页面可跳转，`.md` 链接被改写。
 - [x] `md2x preview <file> --no-open` 输出路径可直接给浏览器。
 - [x] `skills/md2x/SKILL.md` 含 frontmatter、命令决策表、JSON 契约、排错。
-- [x] Rust v1.6 的未提交改动未混入 Go 提交。
+- [x] Rust/Tauri 代码已移除；归档 tag `archive/rust-v1.6.0` 指向 1.6.0 的 main。

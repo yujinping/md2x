@@ -1,13 +1,3 @@
-# Rust
-target/
-
-# Node / Frontend
-frontend/node_modules/
-frontend/dist/
-
-# Tauri
-crates/md2x-gui/gen/
-
 # IDE
 .vscode/
 .idea/
@@ -22,7 +12,7 @@ Thumbs.db
 # Test artifacts
 *.pdf
 
-# Local build outputs (dmg / demo html)
+# Local build outputs
 outputs/
 
 # Agent workspace memory (local only)
