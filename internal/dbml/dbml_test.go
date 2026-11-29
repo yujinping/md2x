@@ -8,7 +8,7 @@ import (
 
 func readBaseline(t *testing.T) *Schema {
 	t.Helper()
-	src, err := os.ReadFile("../../docs/v2-go/baseline/src/schema.dbml")
+	src, err := os.ReadFile("testdata/schema.dbml")
 	if err != nil {
 		t.Fatalf("read baseline: %v", err)
 	}

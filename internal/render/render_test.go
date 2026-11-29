@@ -7,7 +7,7 @@ import (
 )
 
 func TestMarkdownBaseline(t *testing.T) {
-	path := "../../docs/v2-go/baseline/src/a.md"
+	path := "testdata/a.md"
 	res, err := MarkdownFile(path, Options{Theme: "light"})
 	if err != nil {
 		t.Fatalf("render baseline: %v", err)
