@@ -10,7 +10,7 @@ import "embed"
 // a document actually contains a Mermaid diagram.
 //
 // Version is the CLI version reported by md2x version.
-const Version = "1.7.0"
+const Version = "1.7.1"
 
 //go:embed templates/sample templates/docs templates/paper templates/assets skills/md2x
 var Assets embed.FS

@@ -12,6 +12,7 @@ on:
       - 'templates/**'
       - 'skills/**'
       - '.github/workflows/go.yml'
+      - '.github/release-notes/**'
   pull_request:
     paths:
       - '*.go'
@@ -21,6 +22,7 @@ on:
       - 'templates/**'
       - 'skills/**'
       - '.github/workflows/go.yml'
+      - '.github/release-notes/**'
   workflow_dispatch:
 
 permissions:
@@ -121,20 +123,45 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v5
+
       - name: Download CLI artifacts
         uses: actions/download-artifact@v6
         with:
           path: dist
           merge-multiple: true
 
-      - name: List artifacts
-        run: ls -lh dist
+      - name: Generate checksums
+        run: |
+          cd dist
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Select release notes
+        id: notes
+        run: |
+          notes=".github/release-notes/${GITHUB_REF_NAME}.md"
+          if [ -f "$notes" ]; then
+            echo "file=$notes" >> "$GITHUB_OUTPUT"
+          else
+            echo "file=" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          NOTES_FILE: ${{ steps.notes.outputs.file }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/* \
-            --title "md2x $GITHUB_REF_NAME" \
-            --generate-notes
+          if [ -n "$NOTES_FILE" ]; then
+            gh release create "$TAG" dist/* \
+              --title "md2x $TAG" \
+              --notes-file "$NOTES_FILE" \
+              --verify-tag
+          else
+            gh release create "$TAG" dist/* \
+              --title "md2x $TAG" \
+              --generate-notes \
+              --verify-tag
+          fi
