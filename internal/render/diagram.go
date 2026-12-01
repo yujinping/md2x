@@ -285,8 +285,8 @@ func writeDiagramCache(prefix, theme, source, svg string) {
 
 func renderD2Cached(d2Bin, src string) (diagramSVG, error) {
 	var svg diagramSVG
-	light := readDiagramCache("d2-light", "v1", src)
-	dark := readDiagramCache("d2-dark", "v1", src)
+	light := readDiagramCache("d2-light", "v3", src)
+	dark := readDiagramCache("d2-dark", "v3", src)
 	if light != "" {
 		svg.light = light
 		svg.dark = dark
@@ -296,16 +296,16 @@ func renderD2Cached(d2Bin, src string) (diagramSVG, error) {
 		return svg, nil
 	}
 	var err error
-	svg.light, err = runD2(d2Bin, src, 0)
+	svg.light, err = runD2(d2Bin, src, 1)
 	if err != nil {
 		return svg, err
 	}
-	writeDiagramCache("d2-light", "v1", src, svg.light)
+	writeDiagramCache("d2-light", "v3", src, svg.light)
 	svg.dark, _ = runD2(d2Bin, src, 200)
 	if svg.dark == "" {
 		svg.dark = svg.light
 	} else {
-		writeDiagramCache("d2-dark", "v1", src, svg.dark)
+		writeDiagramCache("d2-dark", "v3", src, svg.dark)
 	}
 	return svg, nil
 }
@@ -341,10 +341,40 @@ func runD2(d2Bin, src string, theme int) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !strings.Contains(string(svg), "<svg") {
+	text := string(svg)
+	if !strings.Contains(text, "<svg") {
 		return "", fmt.Errorf("d2 produced no SVG")
 	}
-	return string(svg), nil
+	return normalizeD2SVG(text), nil
+}
+
+var (
+	d2XMLDeclRE = regexp.MustCompile(`(?s)^\s*<\?xml[^>]*\?>\s*`)
+	d2ViewBoxRE = regexp.MustCompile(`viewBox="([-0-9.]+) ([-0-9.]+) ([-0-9.]+) ([-0-9.]+)"`)
+)
+
+// normalizeD2SVG drops the XML declaration (invalid inside an HTML body) and
+// gives the SVG its natural pixel size, so wide diagrams scroll instead of
+// shrinking their labels to unreadable sizes.
+func normalizeD2SVG(svg string) string {
+	svg = d2XMLDeclRE.ReplaceAllString(svg, "")
+	i := strings.Index(svg, "<svg")
+	if i < 0 {
+		return svg
+	}
+	end := strings.Index(svg[i:], ">")
+	if end < 0 {
+		return svg
+	}
+	root := svg[i : i+end]
+	if strings.Contains(root, " width=") {
+		return svg
+	}
+	m := d2ViewBoxRE.FindStringSubmatch(root)
+	if m == nil {
+		return svg
+	}
+	return svg[:i+4] + ` width="` + m[3] + `" height="` + m[4] + `"` + svg[i+4:]
 }
 
 // bakeMermaidBatch renders a batch of Mermaid sources through headless Chrome.
