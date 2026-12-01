@@ -32,6 +32,21 @@ printf '%s' '<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10
 	if !strings.Contains(html, `class="md2x-diagram"`) || !strings.Contains(html, `<rect width="10"`) {
 		t.Error("D2 SVG was not embedded")
 	}
+	for _, want := range []string{
+		`class="md2x-diagram-frame"`,
+		`data-md2x-zoom="out"`,
+		`data-md2x-zoom="fit"`,
+		`data-md2x-zoom="in"`,
+		`class="md2x-zoom-label"`,
+		`.md2x-diagram.is-zoomed .md2x-diagram-frame{overflow:auto`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("diagram zoom controls missing %q", want)
+		}
+	}
+	if strings.Contains(html, `.md2x-diagram{margin:1.4em 0;overflow-x:auto`) {
+		t.Error("diagrams should fit the column by default instead of scrolling")
+	}
 	if res.HasMermaid {
 		t.Error("baked D2 diagram should not require the Mermaid runtime")
 	}

@@ -18,14 +18,124 @@ import (
 )
 
 // diagramCSS is injected once per page when at least one diagram was baked.
+// Diagrams fit the content column by default; the toolbar scales them up on
+// demand and switches the frame to drag-to-pan instead of a permanent
+// horizontal scrollbar.
 const diagramCSS = `<style>
-.md2x-diagram{margin:1.4em 0;overflow-x:auto;text-align:center}
-.md2x-diagram svg{display:block;max-width:none;height:auto;margin:0 auto}
+.md2x-diagram{position:relative;margin:1.6em 0;text-align:center}
+.md2x-diagram-frame{position:relative;text-align:center}
+.md2x-diagram-frame svg{display:block;margin:0 auto;max-width:100%;height:auto}
+.md2x-diagram.is-zoomed .md2x-diagram-frame{overflow:auto;overscroll-behavior:contain;cursor:grab;scrollbar-width:thin;scrollbar-color:rgba(128,136,124,.45) transparent}
+.md2x-diagram.is-zoomed .md2x-diagram-frame.is-panning{cursor:grabbing;user-select:none}
+.md2x-diagram-tools{display:flex;justify-content:center;gap:4px;margin-top:10px;opacity:.5;transition:opacity .15s ease}
+.md2x-diagram:hover .md2x-diagram-tools,.md2x-diagram:focus-within .md2x-diagram-tools{opacity:1}
+.md2x-diagram-tools button{appearance:none;display:inline-flex;align-items:center;justify-content:center;min-width:30px;height:26px;padding:0 9px;border:1px solid;border-color:color-mix(in srgb,currentColor 28%,transparent);border-radius:7px;background:transparent;color:inherit;font:inherit;font-size:12px;line-height:1;letter-spacing:.02em;cursor:pointer;transition:background .12s ease}
+.md2x-diagram-tools button:hover{background:color-mix(in srgb,currentColor 10%,transparent)}
+.md2x-diagram-tools button:active{transform:translateY(1px)}
+.md2x-diagram-tools button:disabled{opacity:.3;cursor:default;background:transparent}
+.md2x-zoom-label{min-width:58px;font-variant-numeric:tabular-nums}
 .md2x-diagram-dark{display:none}
 html[data-theme="dark"] .md2x-diagram-light{display:none}
 html[data-theme="dark"] .md2x-diagram-dark{display:block}
-@media print{.md2x-diagram{break-inside:avoid}.md2x-diagram svg{max-width:100%}}
-</style>`
+@media print{.md2x-diagram{break-inside:avoid}.md2x-diagram-tools{display:none!important}.md2x-diagram-frame{overflow:visible!important}.md2x-diagram-frame svg{width:100%!important;height:auto!important;max-width:100%!important}}
+</style>
+<script>
+(function(){
+  var MIN=0.5,MAX=4,STEP=0.25;
+  function naturalWidth(svg){
+    var raw=svg.getAttribute('width')||'';
+    var n=parseFloat(raw);
+    if(isFinite(n)&&n>0&&raw.indexOf('%')<0)return n;
+    var vb=(svg.getAttribute('viewBox')||'').split(/[\s,]+/);
+    if(vb.length===4){n=parseFloat(vb[2]);if(isFinite(n)&&n>0)return n;}
+    return 0;
+  }
+  function setup(fig){
+    if(fig.getAttribute('data-md2x-zoom-ready'))return;
+    fig.setAttribute('data-md2x-zoom-ready','1');
+    var frame=fig.querySelector('.md2x-diagram-frame');
+    if(!frame)return;
+    var svgs=Array.prototype.slice.call(frame.querySelectorAll('.md2x-diagram-light > svg,.md2x-diagram-dark > svg'));
+    if(!svgs.length)return;
+    var label=fig.querySelector('.md2x-zoom-label');
+    var btnOut=fig.querySelector('[data-md2x-zoom="out"]');
+    var btnIn=fig.querySelector('[data-md2x-zoom="in"]');
+    var naturals=svgs.map(naturalWidth);
+    var zoom=1;
+    function apply(){
+      var avail=fig.clientWidth;
+      if(!avail)return;
+      for(var i=0;i<svgs.length;i++){
+        var base=naturals[i]?Math.min(naturals[i],avail):avail;
+        var px=Math.round(base*zoom);
+        if(zoom<=1.001)px=Math.min(px,Math.floor(avail));
+        var s=svgs[i];
+        s.style.width=px+'px';
+        s.style.height='auto';
+        s.style.maxWidth=zoom>1.001?'none':'100%';
+      }
+      fig.classList.toggle('is-zoomed',zoom>1.001);
+      if(label){
+        label.textContent=Math.round(zoom*100)+'%';
+        label.title=zoom>1.001?'恢复自适应宽度':'当前已自适应正文宽度';
+      }
+      if(btnOut)btnOut.disabled=zoom<=MIN+0.001;
+      if(btnIn)btnIn.disabled=zoom>=MAX-0.001;
+    }
+    function setZoom(next,keepAnchor){
+      next=Math.min(MAX,Math.max(MIN,Math.round(next*100)/100));
+      if(Math.abs(next-zoom)<0.001)return;
+      var prev=zoom;
+      zoom=next;
+      apply();
+      if(!keepAnchor||prev<=1.001){frame.scrollLeft=0;frame.scrollTop=0;return;}
+      var ratio=zoom/prev;
+      frame.scrollLeft=frame.scrollLeft*ratio+(frame.clientWidth*(ratio-1))/2;
+      frame.scrollTop=frame.scrollTop*ratio+(frame.clientHeight*(ratio-1))/2;
+    }
+    if(btnOut)btnOut.addEventListener('click',function(){setZoom(zoom-STEP,true);});
+    if(btnIn)btnIn.addEventListener('click',function(){setZoom(zoom+STEP,true);});
+    if(label)label.addEventListener('click',function(){setZoom(1);});
+    frame.addEventListener('dblclick',function(e){
+      if(e.target&&e.target.closest&&e.target.closest('a,button'))return;
+      setZoom(zoom>1.001?1:2,true);
+    });
+    var pan=null;
+    frame.addEventListener('pointerdown',function(e){
+      if(zoom<=1.001||e.button!==0)return;
+      pan={id:e.pointerId,x:e.clientX,y:e.clientY,left:frame.scrollLeft,top:frame.scrollTop};
+      frame.classList.add('is-panning');
+      try{frame.setPointerCapture(e.pointerId);}catch(err){}
+    });
+    frame.addEventListener('pointermove',function(e){
+      if(!pan||pan.id!==e.pointerId)return;
+      var dx=e.clientX-pan.x,dy=e.clientY-pan.y;
+      frame.scrollLeft=pan.left-dx;
+      frame.scrollTop=pan.top-dy;
+      if(Math.abs(dx)+Math.abs(dy)>4)e.preventDefault();
+    });
+    function endPan(e){
+      if(!pan||(e&&pan.id!==e.pointerId))return;
+      pan=null;
+      frame.classList.remove('is-panning');
+      if(e&&frame.hasPointerCapture&&frame.hasPointerCapture(e.pointerId)){
+        try{frame.releasePointerCapture(e.pointerId);}catch(err){}
+      }
+    }
+    frame.addEventListener('pointerup',endPan);
+    frame.addEventListener('pointercancel',endPan);
+    frame.addEventListener('lostpointercapture',endPan);
+    if(window.ResizeObserver){new ResizeObserver(function(){apply();}).observe(fig);}
+    else{window.addEventListener('resize',apply);}
+    apply();
+  }
+  function init(){
+    var figs=document.querySelectorAll('.md2x-diagram');
+    for(var i=0;i<figs.length;i++)setup(figs[i]);
+  }
+  if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',init);}else{init();}
+})();
+</script>`
 
 type diagramSVG struct {
 	light string
@@ -178,8 +288,17 @@ func diagramFigure(svg diagramSVG) string {
 	if dark == "" {
 		dark = svg.light
 	}
-	return `<figure class="md2x-diagram"><div class="md2x-diagram-light">` + svg.light +
-		`</div><div class="md2x-diagram-dark">` + dark + `</div></figure>`
+	return `<figure class="md2x-diagram">` +
+		`<div class="md2x-diagram-frame">` +
+		`<div class="md2x-diagram-light">` + svg.light + `</div>` +
+		`<div class="md2x-diagram-dark">` + dark + `</div>` +
+		`</div>` +
+		`<div class="md2x-diagram-tools" role="group" aria-label="图表缩放">` +
+		`<button type="button" data-md2x-zoom="out" aria-label="缩小图表" title="缩小">−</button>` +
+		`<button type="button" data-md2x-zoom="fit" class="md2x-zoom-label" title="恢复自适应宽度">100%</button>` +
+		`<button type="button" data-md2x-zoom="in" aria-label="放大图表" title="放大">+</button>` +
+		`</div>` +
+		`</figure>`
 }
 
 // NormalizeDiagramMode validates the --diagram value.
@@ -354,8 +473,9 @@ var (
 )
 
 // normalizeD2SVG drops the XML declaration (invalid inside an HTML body) and
-// gives the SVG its natural pixel size, so wide diagrams scroll instead of
-// shrinking their labels to unreadable sizes.
+// records the SVG's natural pixel size. The page scales the diagram down to
+// the content column and lets readers zoom back in, so the explicit size is
+// kept as the reference for the zoom controls rather than a scroll width.
 func normalizeD2SVG(svg string) string {
 	svg = d2XMLDeclRE.ReplaceAllString(svg, "")
 	i := strings.Index(svg, "<svg")

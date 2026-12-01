@@ -147,7 +147,7 @@ md2x skill install --dir DIR
 - 烘焙结果按“工具 + 主题 + 源码”哈希缓存在 `~/Library/Caches/md2x/diagrams`（可用 `MD2X_CACHE_DIR` 改根目录），第二次导出同一批图接近零成本。
 - Chrome 可用 `MD2X_CHROME` 指定；D2 可用 `MD2X_D2` 指定。CI/无 Chrome 环境自动回落，不阻断测试。
 - **D2 以外部 CLI 集成，不链接 `d2lib`**：D2 库会引入 20+ 模块并把二进制推到 25–30MB，还会跟 D2 API 版本耦合；外部 CLI 让 md2x 保持小体积、可独立审计，未安装时自动回退。实测 D2 v0.10.1：v1.2 文档中 9 张 flowchart 走 D2，其余 15 张走 Chrome SVG，产物 0 运行时、1.7MB。
-- D2 主题固定为中性灰（`--theme=1`）与深色（`--theme=200`），不读取模板 CSS 变量；D2 SVG 会去掉 XML 声明并写入 viewBox 对应的自然宽高，超宽图由容器横向滚动。
+- D2 主题固定为中性灰（`--theme=1`）与深色（`--theme=200`），不读取模板 CSS 变量；D2 SVG 会去掉 XML 声明并写入 viewBox 对应的自然宽高。页面把 SVG 缩放到正文列宽（`diagramCSS` 注入的样式与脚本），图下 `−`/百分比/`+` 控件在 50%–400% 之间缩放，放大时容器才启用 `overflow:auto` 并支持拖拽平移，避免默认出现横向滚动条。
 
 ### DBML
 

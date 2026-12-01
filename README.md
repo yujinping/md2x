@@ -119,7 +119,7 @@ d2 不在 PATH 时可用 `MD2X_D2=/path/to/d2` 指定；Chrome 可用 `MD2X_CHRO
 - 只转换 Mermaid `flowchart` / `graph`；sequence、state、class、ER、Gantt 等保持 Mermaid 烘焙/运行时；
 - 支持节点形状、subgraph、方向、带标签边、虚线/加粗边；`&` 多目标边、复杂样式/交互语法会放弃转换并回退；
 - D2 使用中性灰浅色主题（`--theme=1`）和深色主题（`--theme=200`），不跟随 `catalog` 的 `--var accent`；
-- SVG 保持原始尺寸，超宽图在正文容器内横向滚动，避免文字被缩得不可读；
+- 图表默认缩放到正文宽度，不再出现横向滚动条；每张图下方有 `−` / 百分比 / `+` 控件，可在 50%–400% 之间放大查看细节（放大后可拖拽平移，点击百分比恢复自适应宽度）；
 - 转换失败只影响单张图，其他图继续导出。
 
 `--diagram mermaid` 保留运行时渲染；`--diagram svg` 跳过 D2、全部烘成 SVG；`--diagram d2` 优先 D2，并在 d2 缺失/失败时给出 warning。
