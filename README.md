@@ -12,7 +12,7 @@
 - **DBML**：解析 Table / Column / Ref / Enum / TableGroup / Note / indexes，生成交互式关系图 + 数据字典。
 - **Mermaid**：检测到 ` ```mermaid ` 才内联运行时；普通文档不会多背 3.5MB。
 - **模板**：`sample`（阅读）、`docs`（侧边栏文档）、`paper`（打印），支持 `--var` 覆盖 CSS 变量。
-- **预览**：单个文件或整个文件夹渲染到稳定缓存路径，生成静态 `index.html`，不启动 HTTP 服务。
+- **预览**：单个文件或整个文件夹渲染到稳定缓存路径，生成静态 `index.html`，不启动 HTTP 服务；文件夹根部的 `README.md` 直接作为首页。
 - **AI 友好**：`--json` 单行输出、稳定退出码、[`skills/md2x`](skills/md2x/SKILL.md) 技能。
 
 ## 系统要求
@@ -79,7 +79,7 @@ md2x skill install
 - 可用 `MD2X_CACHE_DIR` 指定。
 - 同一输入路径对应稳定目录；重新执行命令后刷新浏览器标签页即可。
 - 文件夹内 `.md` / `.markdown` / `.dbml` 会递归渲染；`.git`、`node_modules`、`dist`、`build`、`target` 等目录跳过。
-- 页面命名：`a.md` → `a.md.html`，相对 `.md` 链接自动改写。
+- 页面命名：`a.md` → `a.md.html`，`schema.dbml` → `schema.dbml.html`，相对 `.md` / `.dbml` 链接自动改写。
 
 ## 模板
 

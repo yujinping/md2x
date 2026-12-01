@@ -28,7 +28,7 @@ var (
 	mermaidRE     = regexp.MustCompile(`(?s)<pre><code class="language-mermaid">(.*?)</code></pre>`)
 	mermaidDivRE  = regexp.MustCompile(`(?s)<div class="mermaid">(.*?)</div>`)
 	imgRE         = regexp.MustCompile(`(?s)<img\b([^>]*?)\bsrc=(["'])(.*?)["']([^>]*)>`)
-	mdLinkRE      = regexp.MustCompile(`(?i)(<a\b[^>]*?\bhref=["'])([^"'#?]+)(\.(?:md|markdown))((?:[?#][^"']*)?)(["'])`)
+	mdLinkRE      = regexp.MustCompile(`(?i)(<a\b[^>]*?\bhref=["'])([^"'#?]+)(\.(?:md|markdown|dbml))((?:[?#][^"']*)?)(["'])`)
 	leadingH1RE   = regexp.MustCompile(`(?s)\A\s*<h1[^>]*>(.*?)</h1>`)
 )
 

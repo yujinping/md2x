@@ -20,6 +20,7 @@ func writeTestFile(t *testing.T, path, content string) {
 func TestRunFolder(t *testing.T) {
 	t.Setenv("MD2X_CACHE_DIR", t.TempDir())
 	root := t.TempDir()
+	writeTestFile(t, filepath.Join(root, "README.md"), "# Home\n\n[a](a.md) [schema](schema.dbml) [c](sub/c.md)\n")
 	writeTestFile(t, filepath.Join(root, "a.md"), "# Alpha\n\n[b](b.md)\n")
 	writeTestFile(t, filepath.Join(root, "b.md"), "# Beta\n")
 	writeTestFile(t, filepath.Join(root, "schema.dbml"), "Table users {\n  id integer [pk]\n}\n")
@@ -34,35 +35,69 @@ func TestRunFolder(t *testing.T) {
 	if res.Kind != "folder" {
 		t.Fatalf("kind = %q, want folder", res.Kind)
 	}
-	if len(res.Pages) != 4 {
-		t.Fatalf("pages = %d, want 4", len(res.Pages))
+	if len(res.Pages) != 5 {
+		t.Fatalf("pages = %d, want 5", len(res.Pages))
 	}
 	if res.Opened {
 		t.Fatal("opened = true with Open disabled")
 	}
-	for _, path := range []string{res.Output} {
-		if _, err := os.Stat(path); err != nil {
-			t.Fatalf("missing output %s: %v", path, err)
-		}
+	if filepath.Base(res.Output) != "index.html" {
+		t.Fatalf("output = %q, want index.html", res.Output)
 	}
-	var aPage Page
+	if _, err := os.Stat(res.Output); err != nil {
+		t.Fatalf("missing output %s: %v", res.Output, err)
+	}
+
+	pages := map[string]Page{}
 	for _, p := range res.Pages {
-		if p.Rel == "a.md" {
-			aPage = p
-		}
+		pages[p.Rel] = p
 		if strings.HasPrefix(p.Rel, ".git") {
 			t.Fatalf("walked into .git: %s", p.Rel)
 		}
 	}
-	if aPage.Output == "" {
-		t.Fatal("a.md was not rendered")
+	home, ok := pages["README.md"]
+	if !ok {
+		t.Fatal("README.md was not rendered")
 	}
+	homeHTML, err := os.ReadFile(home.Output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`href="a.md.html"`, `href="schema.dbml.html"`, `href="sub/c.md.html"`, "Home"} {
+		if !strings.Contains(string(homeHTML), want) {
+			t.Fatalf("README page does not contain %q:\n%s", want, snippet(string(homeHTML), "href=", 300))
+		}
+	}
+
+	// The folder homepage is the README render.
+	index, err := os.ReadFile(res.Output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(index) != string(homeHTML) {
+		t.Fatal("index.html is not the README render")
+	}
+
+	aPage := pages["a.md"]
 	aHTML, err := os.ReadFile(aPage.Output)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(aHTML), `href="b.md.html"`) {
 		t.Fatalf("relative .md link was not rewritten:\n%s", snippet(string(aHTML), "href=", 300))
+	}
+}
+
+func TestRunFolderWithoutReadmeUsesIndex(t *testing.T) {
+	t.Setenv("MD2X_CACHE_DIR", t.TempDir())
+	root := t.TempDir()
+	writeTestFile(t, filepath.Join(root, "a.md"), "# Alpha\n")
+	writeTestFile(t, filepath.Join(root, "schema.dbml"), "Table users {\n  id integer [pk]\n}\n")
+	writeTestFile(t, filepath.Join(root, "sub", "c.md"), "# Gamma\n")
+
+	res, err := Run(root, Options{})
+	if err != nil {
+		t.Fatal(err)
 	}
 	index, err := os.ReadFile(res.Output)
 	if err != nil {
@@ -72,6 +107,25 @@ func TestRunFolder(t *testing.T) {
 		if !strings.Contains(string(index), want) {
 			t.Fatalf("index does not link %s", want)
 		}
+	}
+}
+
+func TestRunFolderLowercaseReadme(t *testing.T) {
+	t.Setenv("MD2X_CACHE_DIR", t.TempDir())
+	root := t.TempDir()
+	writeTestFile(t, filepath.Join(root, "readme.md"), "# Lower\n")
+	writeTestFile(t, filepath.Join(root, "a.md"), "# Alpha\n")
+
+	res, err := Run(root, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	index, err := os.ReadFile(res.Output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(index), "Lower") {
+		t.Fatal("lowercase readme.md did not become the folder homepage")
 	}
 }
 

@@ -44,8 +44,8 @@ func TestMarkdownBaseline(t *testing.T) {
 }
 
 func TestRewriteLinks(t *testing.T) {
-	out := rewriteMarkdownLinks(`<a href="guide.md">g</a><a href="x/y.markdown#top">y</a><a href="https://a/b.md">u</a><a href="#local">l</a>`)
-	for _, want := range []string{`href="guide.md.html"`, `href="x/y.markdown.html#top"`, `href="https://a/b.md"`, `href="#local"`} {
+	out := rewriteMarkdownLinks(`<a href="guide.md">g</a><a href="x/y.markdown#top">y</a><a href="dbml/schema.dbml">d</a><a href="./a.MD">m</a><a href="https://a/b.md">u</a><a href="#local">l</a><a href="keep.md.html">k</a>`)
+	for _, want := range []string{`href="guide.md.html"`, `href="x/y.markdown.html#top"`, `href="dbml/schema.dbml.html"`, `href="./a.MD.html"`, `href="https://a/b.md"`, `href="#local"`, `href="keep.md.html"`} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in %s", want, out)
 		}

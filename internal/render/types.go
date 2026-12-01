@@ -15,8 +15,8 @@ type Options struct {
 	Title string
 	// BaseDir resolves relative images and links. Defaults to the input's dir.
 	BaseDir string
-	// RewriteLinks maps relative .md/.markdown links to the .html files a
-	// folder preview writes (a.md -> a.md.html).
+	// RewriteLinks maps relative .md/.markdown/.dbml links to the .html files
+	// a folder preview writes (a.md -> a.md.html, b.dbml -> b.dbml.html).
 	RewriteLinks bool
 }
 

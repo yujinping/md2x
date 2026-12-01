@@ -114,12 +114,25 @@ func Run(path string, opts Options) (*Result, error) {
 		res.Pages = pages
 		res.Warnings = append(res.Warnings, warnings...)
 		res.Output = filepath.Join(target, "index.html")
-		title := strings.TrimSpace(opts.Title)
-		if title == "" {
-			title = filepath.Base(abs)
-		}
-		if err := writeFile(res.Output, []byte(folderIndex(title, abs, pages, warnings))); err != nil {
-			return nil, err
+		if home := homePage(pages); home != nil {
+			// README.md is the folder homepage: serve its render as index.html.
+			// The page itself also stays at README.md.html so relative links and
+			// the files surrounding it keep working.
+			data, err := os.ReadFile(home.Output)
+			if err != nil {
+				return nil, err
+			}
+			if err := writeFile(res.Output, data); err != nil {
+				return nil, err
+			}
+		} else {
+			title := strings.TrimSpace(opts.Title)
+			if title == "" {
+				title = filepath.Base(abs)
+			}
+			if err := writeFile(res.Output, []byte(folderIndex(title, abs, pages, warnings))); err != nil {
+				return nil, err
+			}
 		}
 	}
 
@@ -274,6 +287,9 @@ func renderFolder(root, target string, opts Options) ([]Page, []string, error) {
 		}
 		pageOpts := opts
 		pageOpts.Title = "" // --title belongs to the folder index, not every page
+		if isHomeDoc(rel) {
+			pageOpts.Title = opts.Title // the README page is the folder homepage
+		}
 		page, err := renderPage(path, target, rel, pageOpts, true)
 		if err != nil {
 			warnings = append(warnings, filepath.ToSlash(rel)+": "+err.Error())
@@ -290,6 +306,36 @@ func renderFolder(root, target string, opts Options) ([]Page, []string, error) {
 	}
 	sort.Slice(pages, func(i, j int) bool { return pages[i].Rel < pages[j].Rel })
 	return pages, warnings, nil
+}
+
+// isHomeDoc reports whether rel is a README at the root of the previewed folder.
+func isHomeDoc(rel string) bool {
+	rel = filepath.ToSlash(rel)
+	if filepath.Dir(rel) != "." {
+		return false
+	}
+	switch strings.ToLower(filepath.Base(rel)) {
+	case "readme.md", "readme.markdown":
+		return true
+	default:
+		return false
+	}
+}
+
+// homePage returns the rendered README that doubles as the folder homepage.
+// An exact "README.md" wins over other spellings such as "readme.md".
+func homePage(pages []Page) *Page {
+	for i := range pages {
+		if pages[i].Rel == "README.md" {
+			return &pages[i]
+		}
+	}
+	for i := range pages {
+		if isHomeDoc(pages[i].Rel) {
+			return &pages[i]
+		}
+	}
+	return nil
 }
 
 func writeFile(path string, data []byte) error {

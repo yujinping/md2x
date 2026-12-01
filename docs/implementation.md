@@ -64,9 +64,10 @@ md2x preview docs/ --json --no-open
 
 - 单文件输出：`<cache>/<name>-<hash>/<file>.md.html`。
 - 文件夹输出：`<cache>/<name>-<hash>/index.html`，递归渲染 `.md`、`.markdown`、`.dbml`，跳过 `.git`、`node_modules`、`dist`、`build`、`target`、`.gocache` 等目录。
+- 首页：文件夹根部有 `README.md`（大小写不敏感）时，它的渲染结果同时写成 `index.html`，`README.md.html` 仍然保留；没有 README 时 `index.html` 是文件索引页。
 - 缓存路径对同一个输入是固定的，刷新浏览器标签页即可看到最新结果；每次运行会重建该目录，避免已删除文件残留。
 - 缓存优先用 `os.UserCacheDir()`（macOS 为 `~/Library/Caches/md2x/preview`），不可写时回退 `os.TempDir()`；可用 `MD2X_CACHE_DIR` 指定。
-- 文件夹内页面命名为 `a.md.html`，相对 `.md` 链接会被改写成对应 `.md.html`。
+- 文件夹内页面命名为 `a.md.html`、`schema.dbml.html`，相对 `.md` / `.markdown` / `.dbml` 链接会被改写成对应的 `.html`。
 - 默认打开系统浏览器：macOS `open`、Linux `xdg-open`、Windows `rundll32 url.dll,FileProtocolHandler`。`--no-open` 只渲染并打印路径。
 
 ```json
@@ -142,7 +143,7 @@ CI：
 
 - `internal/render`：Markdown 基线（标题、Mermaid、图片内联、TOC、无残留占位符）、链接改写、三套内置模板、缺 `{{BODY}}` 的模板报错。
 - `internal/dbml`：基线 3 表/3 Ref 解析、渲染包含 SVG/字典/marker、空 schema。
-- `internal/preview`：文件夹递归、`.git` 跳过、`.md` 链接改写、静态 index、单文件稳定缓存路径、无支持文件报错。
+- `internal/preview`：文件夹递归、`.git` 跳过、`.md`/`.dbml` 链接改写、README 作为 index、无 README 时的静态索引、单文件稳定缓存路径、无支持文件报错。
 - `cmd/md2x`：位置参数前后混排、类型识别、默认输出、`render --json` 成功/失败契约。
 
 基线验证：
@@ -164,7 +165,7 @@ CI：
 - [x] `go build ./...`、`go test ./...`、`go vet ./...` 通过。
 - [x] `md2x render a.md --json` 输出合法 JSON，HTML 可离线打开，标题不重复，Mermaid 可渲染。
 - [x] `md2x render schema.dbml --json` 输出关系图 + 数据字典，3 表/3 Ref 正确。
-- [x] `md2x preview <dir> --json --no-open` 生成稳定 `index.html`，页面可跳转，`.md` 链接被改写。
+- [x] `md2x preview <dir> --json --no-open` 生成稳定 `index.html`，首页为根部 `README.md` 的渲染结果，页面可跳转，`.md` / `.dbml` 链接被改写。
 - [x] `md2x preview <file> --no-open` 输出路径可直接给浏览器。
 - [x] `skills/md2x/SKILL.md` 含 frontmatter、命令决策表、JSON 契约、排错。
 - [x] Rust/Tauri 代码已移除；归档 tag `archive/rust-v1.6.0` 指向 1.6.0 的 main。

@@ -399,7 +399,7 @@ func cmdPreview(args []string) int {
 	)
 	fs.StringVar(&theme, "theme", "auto", "auto, light or dark")
 	fs.StringVar(&template, "template", "", "sample, docs, paper, or a template path")
-	fs.StringVar(&title, "title", "", "override the index title")
+	fs.StringVar(&title, "title", "", "override the folder homepage title")
 	fs.BoolVar(&fullWidth, "full-width", false, "remove the reading-width cap")
 	fs.BoolVar(&jsonMode, "json", false, "print one JSON object")
 	fs.BoolVar(&noOpen, "no-open", false, "do not launch the browser")
@@ -408,12 +408,13 @@ func cmdPreview(args []string) int {
 		fmt.Fprintln(os.Stderr, `Usage: md2x preview <file|dir> [flags]
 
 Renders into a stable cache directory and opens the result in the browser.
-A directory gets a static index.html linking every .md and .dbml page.
+A directory gets a static index.html listing every .md and .dbml page, or the
+rendered README.md when one sits at the directory root.
 
 Flags:
       --theme <name>    auto (default), light, dark
       --template <name> sample (default), docs, paper, or a path
-      --title <text>    override the index / page title
+      --title <text>    override the folder homepage / page title
       --full-width      remove the reading-width cap
       --var key=value   template CSS variable override (repeatable)
       --no-open         render only; print the output path

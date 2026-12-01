@@ -39,8 +39,8 @@ go install ./cmd/md2x
 - 一律加 `--json`，只解析 stdout 的一行 JSON；不要把 HTML 打印到对话里。
 - 预览默认会打开浏览器。自动化、CI 或用户只要路径时加 `--no-open`。
 - 不要在预览后重复 `render`；预览输出本身就是可交付的 HTML。
-- 输入是文件夹时，md2x 会递归渲染 `.md`、`.markdown`、`.dbml`，跳过 `.git`、`node_modules`、`dist`、`build` 等目录，并生成静态 `index.html`。
-- 单文件输出形如 `a.md.html`；文件夹内所有页面用同样的后缀，保证相对链接可跳转。
+- 输入是文件夹时，md2x 会递归渲染 `.md`、`.markdown`、`.dbml`，跳过 `.git`、`node_modules`、`dist`、`build` 等目录；根部有 `README.md` 时它就是首页，内容同时写成 `index.html`，否则 `index.html` 是文件索引页。
+- 单文件输出形如 `a.md.html`、`schema.dbml.html`；文件夹内所有页面用同样的后缀，`.md` / `.dbml` 相对链接会被自动改写，点击可跳转。
 
 ## JSON 契约
 
