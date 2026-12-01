@@ -45,6 +45,7 @@ go install ./cmd/md2x
 - 单文件输出形如 `a.md.html`、`schema.dbml.html`；文件夹内所有页面用同样的后缀，`.md` / `.dbml` 相对链接会被自动改写，点击可跳转。
 - 用户说「发给别人只要一个文件」「把整个目录合成一个 HTML」时，用 `md2x render <dir> -o <out.html>` 聚合：目录、章节锚点、跨文档链接、DBML 数据字典、图片与 Mermaid 都在这一个文件里，默认输出 `<dir>.html`。
 - 图表默认 `--diagram auto`：flowchart/graph 在 PATH 有 `d2` 时自动转 D2 渲染；其余 Mermaid 用本机 Chrome 烘成静态 SVG；工具缺失或渲染失败自动回退 Mermaid 运行时。`--diagram mermaid` 可强制保留运行时，`svg` 强制烘焙（不转 D2）。
+- **D2 是外部 CLI，不随 md2x 安装**（md2x 不链接 d2lib）。需要 D2 布局时先 `brew install d2`，或从 https://github.com/d2lang/d2/releases 下载二进制放进 PATH；`MD2X_D2` 可指定路径。实测 v0.10.1。没有 d2 时 flowchart 仍会用 Chrome 烘焙成 Mermaid SVG。
 
 ## JSON 契约
 

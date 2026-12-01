@@ -86,21 +86,43 @@ diagram = "auto"   # auto / d2 / svg / mermaid
 
 ### 图表：Mermaid → 静态 SVG / D2
 
+md2x **不链接 D2 库、不内置 D2 二进制，也不依赖浏览器运行时**。图表在构建期烘焙成 SVG，产物仍是单个自包含 HTML。
+
 默认 `--diagram auto`：
 
-- `flowchart` / `graph`：检测到 `d2` CLI 时自动转 D2（子集：节点、形状、subgraph、带标签/虚线/加粗边），用 `d2` 渲染成内嵌 SVG；
+- `flowchart` / `graph`：在 PATH 中检测到 `d2` CLI 时，自动把 Mermaid 转成 D2（节点、常见形状、subgraph、方向、带标签/虚线/加粗边），再调用 `d2` 渲染成内嵌 SVG；
 - 其余 Mermaid（sequence、state、class、ER、Gantt 等）：用本机 Chrome 在构建期渲染成 SVG，去掉约 3.5MB 运行时；
-- 工具缺失、转换不支持或渲染失败时，自动回退到原来的 Mermaid 运行时，不中断导出；
-- 每张图同时烘焙浅色与深色 SVG，HTML 按 `data-theme` 切换；渲染结果缓存在 `~/Library/Caches/md2x/diagrams`。
+- 工具缺失、转换不支持或渲染失败时，按图回退到原来的 Mermaid 运行时，不中断导出；
+- 每张图同时烘焙浅色/深色两套 SVG，HTML 按 `data-theme` 切换；结果缓存在 `~/Library/Caches/md2x/diagrams`，重复导出接近零成本。
 
-需要 D2 时：
+### 安装 D2（可选）
+
+D2 以**外部 CLI**方式集成，需要单独安装（实测 `v0.10.1`）：
 
 ```bash
-brew install d2        # 或把 d2 放进 PATH / 设置 MD2X_D2
-# Chrome 可用 MD2X_CHROME 指定
+# macOS（Homebrew 可能走源码编译，较慢）
+brew install d2
+
+# 或下载预编译包：https://github.com/d2lang/d2/releases
+# macOS arm64: d2-v0.10.1-macos-arm64.tar.gz
+# macOS amd64: d2-v0.10.1-macos-amd64.tar.gz
+# Linux / Windows 同理；解压后把 bin/d2 放进 PATH
+d2 --version
 ```
 
-`--diagram mermaid` 保留运行时渲染；`--diagram svg` 跳过 D2、全部烘成 SVG；`--diagram d2` 优先 D2 并对其回退给出 warning。
+d2 不在 PATH 时可用 `MD2X_D2=/path/to/d2` 指定；Chrome 可用 `MD2X_CHROME` 指定。
+
+没有 D2 时 flowchart 仍会被 Chrome 烘焙成 Mermaid SVG，只是不会使用 D2 的分层布局。
+
+### D2 支持范围与限制
+
+- 只转换 Mermaid `flowchart` / `graph`；sequence、state、class、ER、Gantt 等保持 Mermaid 烘焙/运行时；
+- 支持节点形状、subgraph、方向、带标签边、虚线/加粗边；`&` 多目标边、复杂样式/交互语法会放弃转换并回退；
+- D2 使用中性灰浅色主题（`--theme=1`）和深色主题（`--theme=200`），不跟随 `catalog` 的 `--var accent`；
+- SVG 保持原始尺寸，超宽图在正文容器内横向滚动，避免文字被缩得不可读；
+- 转换失败只影响单张图，其他图继续导出。
+
+`--diagram mermaid` 保留运行时渲染；`--diagram svg` 跳过 D2、全部烘成 SVG；`--diagram d2` 优先 D2，并在 d2 缺失/失败时给出 warning。
 
 ### JSON 契约
 
