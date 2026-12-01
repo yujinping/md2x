@@ -10,14 +10,20 @@
 
 - **Markdown**：GFM、表格、任务列表、脚注、标题自动 id、中文强调修正、代码高亮（`docs` 模板）、本地图片内联。
 - **DBML**：解析 Table / Column / Ref / Enum / TableGroup / Note / indexes，生成交互式关系图 + 数据字典。
-- **Mermaid**：检测到 ` ```mermaid ` 才内联运行时；普通文档不会多背 3.5MB。
-- **模板**：`sample`（阅读）、`docs`（侧边栏文档）、`paper`（打印），支持 `--var` 覆盖 CSS 变量。
+- **Mermaid / D2 图表**：默认在构建期把图烘成静态 SVG（本机 Chrome）；flowchart/graph 若检测到 `d2` CLI 会先转成 D2 渲染。失败才回退到 Mermaid 运行时，导出文件仍可独立打开。
+- **模板**：`sample`（阅读）、`docs`（侧边栏文档）、`catalog`（目录抽屉：目录文件 / 章节目录）、`paper`（打印），支持 `--var` 覆盖 CSS 变量。
 - **预览**：单个文件或整个文件夹渲染到稳定缓存路径，生成静态 `index.html`，不启动 HTTP 服务；文件夹根部的 `README.md` 直接作为首页。
+- **聚合**：整个文件夹合并成一个自包含 HTML，目录、章节锚点、跨文档链接、图片与 Mermaid 全在文件里；发给别人只需一个 HTML。
 - **AI 友好**：`--json` 单行输出、稳定退出码、[`skills/md2x`](skills/md2x/SKILL.md) 技能。
 
 ## 系统要求
 
 - Go 1.25.1 或更高版本（构建时）
+
+图表烘焙使用可选的外部工具，缺失时自动回退，不影响导出：
+
+- **Google Chrome / Chromium**：把 Mermaid 图在构建期渲染成静态 SVG（`MD2X_CHROME` 可指定路径）。
+- **d2**（`brew install d2`）：把 Mermaid `flowchart`/`graph` 自动转成 D2 再渲染（`MD2X_D2` 可指定路径）。
 - 无 CGO、无 Rust、无 Node、无 Chrome 依赖
 
 ## 构建
@@ -43,6 +49,12 @@ md2x render README.md
 # 指定输出、主题、模板
 md2x render docs/guide.md -o guide.html --theme dark --template docs
 
+# 整个文件夹合并成单个自包含 HTML（默认 <dir>.html）
+md2x render docs/ -o docs.html
+
+# 图表策略：auto（默认）/ d2 / svg / mermaid
+md2x render docs/ -o docs.html --diagram svg
+
 # DBML -> 关系图 + 数据字典
 md2x render schema.dbml -o schema.html --theme light
 
@@ -57,7 +69,38 @@ md2x preview docs/ --json --no-open
 md2x skill install
 ```
 
-`render` 默认输出到输入文件同目录、扩展名换成 `.html`；`-o -` 把 HTML 写到 stdout。
+`render` 默认输出到输入文件同目录、扩展名换成 `.html`；输入是文件夹时改为聚合导出，默认输出 `<文件夹名>.html`（如 `docs/` → `docs.html`）；`-o -` 把 HTML 写到 stdout。聚合默认使用 `catalog` 模板，侧栏「目录文件」是页内锚点，右侧连续展示全部文档。
+
+### 默认模板与主题
+
+不传 `--template` / `--theme` 时，md2x 会读取用户配置：
+
+```toml
+# ~/.config/md2x/config.toml
+template = "catalog"
+theme = "light"
+diagram = "auto"   # auto / d2 / svg / mermaid
+```
+
+查找顺序：`$MD2X_CONFIG` → `$XDG_CONFIG_HOME/md2x/config.toml` → `~/.config/md2x/config.toml` → `os.UserConfigDir()/md2x/config.toml`（macOS 为 `~/Library/Application Support`）。只读取 `template`、`theme`、`diagram` 三个键；命令行参数始终优先。
+
+### 图表：Mermaid → 静态 SVG / D2
+
+默认 `--diagram auto`：
+
+- `flowchart` / `graph`：检测到 `d2` CLI 时自动转 D2（子集：节点、形状、subgraph、带标签/虚线/加粗边），用 `d2` 渲染成内嵌 SVG；
+- 其余 Mermaid（sequence、state、class、ER、Gantt 等）：用本机 Chrome 在构建期渲染成 SVG，去掉约 3.5MB 运行时；
+- 工具缺失、转换不支持或渲染失败时，自动回退到原来的 Mermaid 运行时，不中断导出；
+- 每张图同时烘焙浅色与深色 SVG，HTML 按 `data-theme` 切换；渲染结果缓存在 `~/Library/Caches/md2x/diagrams`。
+
+需要 D2 时：
+
+```bash
+brew install d2        # 或把 d2 放进 PATH / 设置 MD2X_D2
+# Chrome 可用 MD2X_CHROME 指定
+```
+
+`--diagram mermaid` 保留运行时渲染；`--diagram svg` 跳过 D2、全部烘成 SVG；`--diagram d2` 优先 D2 并对其回退给出 warning。
 
 ### JSON 契约
 
@@ -65,6 +108,12 @@ md2x skill install
 
 ```json
 {"ok":true,"command":"render","input":"/abs/a.md","output":"/abs/a.html","kind":"markdown","title":"A","bytes":12345,"headings":6,"has_mermaid":false,"warnings":[]}
+```
+
+文件夹聚合用 `kind:"bundle"`，并给出 `docs` 篇数：
+
+```json
+{"ok":true,"command":"render","input":"/abs/docs","output":"/abs/docs.html","kind":"bundle","title":"docs","bytes":1234567,"docs":10,"headings":366,"has_mermaid":true,"warnings":[]}
 ```
 
 ```json
@@ -91,6 +140,7 @@ md2x templates --json
 |---|---|
 | `sample` | 默认，单栏阅读版式 |
 | `docs` | 左侧目录 + 正文，带代码高亮 |
+| `catalog` | 左侧 25% 抽屉：目录文件 / 章节目录互斥切换，可收起；适合成组文档 |
 | `paper` | 论文/打印版式 |
 
 模板变量用 `--var key=value` 覆盖，例如：

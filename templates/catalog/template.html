@@ -1,0 +1,768 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="{{THEME_LOCK}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script>
+  // 先落定主题档位，再决定抽屉的初始状态，避免首屏闪一下再跳。
+  (function () {
+    var t = document.documentElement.getAttribute('data-theme');
+    if (t !== 'light' && t !== 'dark') {
+      document.documentElement.setAttribute(
+        'data-theme',
+        window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+      );
+    }
+    try {
+      var narrow = window.matchMedia && window.matchMedia('(max-width: 960px)').matches;
+      // 窄屏不继承桌面端的展开偏好：抽屉默认收起，避免盖住正文。
+      var saved = narrow ? null : localStorage.getItem('md2x.catalog.rail');
+      if (narrow || saved === 'closed') document.documentElement.classList.add('rail-closed');
+    } catch (e) {
+      if (window.matchMedia && window.matchMedia('(max-width: 960px)').matches) {
+        document.documentElement.classList.add('rail-closed');
+      }
+    }
+  })();
+</script>
+<title>{{TITLE}}</title>
+<!--
+  md2x 自带模版（目录册）
+
+  给成组的技术文档用：左侧固定 25% 宽的抽屉，顶部两枚互斥的标签页——
+  「目录文件」列出预览目录里的文档，点击换页；「章节目录」是当前正文的锚点。
+  抽屉可收起，收起后在左边缘留一枚竖向书签用于重新展开。
+
+  约定：
+  - 入口文件必须叫 template.html，且含正文占位符
+  - 目录树 DOC_TREE 由 md2x preview 在渲染完整个目录后注入；单文件 render 时为空
+  - DOC_PATH 是当前文件的相对路径，显示在正文顶部，像目录卡上的索书号
+-->
+<style>{{GITHUB_MD_CSS}}</style>
+<!-- 代码块统一走深色底：技术文档里代码密度高，浅色 token 在暗底上更稳定 -->
+<style>{{ATOM_ONE_DARK_CSS}}</style>
+<script>{{HIGHLIGHT_JS}}</script>
+<style>
+  /* ===== 主题变量：纸、书架、墨，一处分档 ===== */
+  :root {
+    --paper: #f5f6f1;
+    --rail: #e7e9df;
+    --ink: #1b201b;
+    --muted: #59624f;
+    --line: #cbd0c3;
+    --accent: #2e4a3c;
+    --accent-ink: #f4f5ee;
+    --wash: rgba(46, 74, 60, .09);
+    --hover: rgba(27, 32, 27, .05);
+    --code-bg: #eceee7;
+    --rail-width: 25vw;
+    --rail-actual: clamp(260px, var(--rail-width), 460px);
+    --doc-font-size: 16px;
+    --content-max-width: 760px;
+    --font-display: "Iowan Old Style", "Palatino Linotype", Palatino,
+      "Songti SC", "Source Han Serif SC", "Noto Serif CJK SC", Georgia, serif;
+    --font-sans: "PingFang SC", "Hiragino Sans GB", "Source Han Sans SC",
+      "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --font-mono: "SFMono-Regular", "SF Mono", ui-monospace, "Cascadia Code",
+      Consolas, "Liberation Mono", monospace;
+  }
+  html[data-theme="dark"] {
+    --paper: #141814;
+    --rail: #1b201a;
+    --ink: #e3e7dc;
+    --muted: #98a291;
+    --line: #303a30;
+    --accent: #9fbfaa;
+    --accent-ink: #131713;
+    --wash: rgba(159, 191, 170, .14);
+    --hover: rgba(255, 255, 255, .06);
+    --code-bg: #1d221c;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  @media (prefers-reduced-motion: no-preference) {
+    html { scroll-behavior: smooth; }
+  }
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .rail, .page, .drawer-tab, .skip-link, .tab, .scrim { transition: none; }
+  }
+  ::selection { background: rgba(46, 74, 60, .22); }
+  html[data-theme="dark"] ::selection { background: rgba(159, 191, 170, .26); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .skip-link {
+    position: fixed;
+    left: 14px;
+    top: -64px;
+    z-index: 100;
+    padding: 9px 14px;
+    border-radius: 0 0 8px 8px;
+    background: var(--accent);
+    color: var(--accent-ink);
+    font-size: 13px;
+    font-weight: 600;
+    text-decoration: none;
+    transition: top .16s ease;
+  }
+  .skip-link:focus { top: 0; }
+
+  /* ===== 抽屉 ===== */
+  .rail {
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 40;
+    display: flex;
+    flex-direction: column;
+    width: var(--rail-actual);
+    background: var(--rail);
+    border-right: 1px solid var(--line);
+    transition: transform .24s cubic-bezier(.2, .7, .2, 1);
+  }
+  html.rail-closed .rail { transform: translateX(-102%); }
+
+  .rail-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 18px 16px 10px 20px;
+  }
+  .rail-brand-name {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: .18em;
+    color: var(--muted);
+  }
+  .rail-close {
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .rail-close:hover { background: var(--hover); color: var(--ink); }
+  .rail-close svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+  /* 两枚像目录卡标签页的按钮：选中的一枚落进书架色里 */
+  .tabs {
+    display: flex;
+    gap: 3px;
+    padding: 6px 14px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .tab {
+    position: relative;
+    top: 1px;
+    flex: 1;
+    min-width: 0;
+    padding: 9px 6px 10px;
+    border: 0;
+    border-radius: 7px 7px 0 0;
+    background: transparent;
+    color: var(--muted);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: .01em;
+    cursor: pointer;
+    transition: background .16s ease, color .16s ease;
+  }
+  .tab:hover:not([aria-selected="true"]):not(:disabled) { color: var(--ink); background: var(--hover); }
+  .tab[aria-selected="true"] {
+    background: var(--accent);
+    color: var(--accent-ink);
+    border: 0;
+  }
+  .tab:disabled { cursor: default; opacity: .45; }
+
+  .rail-body {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 14px 10px 30px;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--line) transparent;
+  }
+  .rail-body::-webkit-scrollbar { width: 8px; }
+  .rail-body::-webkit-scrollbar-thumb { background: var(--line); border-radius: 8px; }
+
+  /* ===== 目录文件 ===== */
+  .doc-groups { display: flex; flex-direction: column; gap: 20px; }
+  .doc-group-label {
+    padding: 0 12px 6px;
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: .06em;
+  }
+  .doc-link {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 1px 0;
+    padding: 8px 12px;
+    border-left: 2px solid transparent;
+    border-radius: 0 7px 7px 0;
+    color: var(--ink);
+    text-decoration: none;
+  }
+  .doc-link:hover { background: var(--hover); }
+  .doc-link.is-current { background: var(--wash); border-left-color: var(--accent); }
+  .doc-title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    font-size: 13.5px;
+    font-weight: 500;
+    line-height: 1.42;
+  }
+  .doc-link.is-current .doc-title { font-weight: 650; }
+  .doc-path {
+    overflow: hidden;
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    line-height: 1.45;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* ===== 章节目录 ===== */
+  .toc { list-style: none; margin: 0; padding: 0; }
+  .toc li { margin: 0; }
+  .toc a {
+    display: block;
+    padding: 5px 12px;
+    border-left: 2px solid transparent;
+    border-radius: 0 6px 6px 0;
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 1.5;
+    text-decoration: none;
+    overflow-wrap: anywhere;
+  }
+  .toc a:hover { color: var(--ink); background: var(--hover); }
+  .toc a.is-active {
+    background: var(--wash);
+    border-left-color: var(--accent);
+    color: var(--ink);
+    font-weight: 600;
+  }
+
+  .empty { margin: 6px 12px; color: var(--muted); font-size: 12.5px; line-height: 1.7; }
+  .empty code { font-family: var(--font-mono); font-size: .92em; }
+  .files-empty { display: block; }
+  .files .doc-groups ~ .files-empty { display: none; }
+  .chapters .toc[data-doc] { display: none; }
+  .chapters .toc[data-doc].is-current { display: block; }
+
+  /* ===== 收起后的竖向书签 ===== */
+  .drawer-tab {
+    position: fixed;
+    left: 0;
+    top: 86px;
+    z-index: 60;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 7px;
+    padding: 12px 8px 12px 7px;
+    border: 0;
+    border-radius: 0 10px 10px 0;
+    background: var(--accent);
+    color: var(--accent-ink);
+    font-family: var(--font-sans);
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    opacity: 0;
+    visibility: hidden;
+    transform: translateX(-8px);
+    transition: opacity .16s ease, transform .16s ease;
+  }
+  html.rail-closed .drawer-tab { opacity: 1; visibility: visible; transform: none; }
+  .drawer-tab svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .drawer-tab-text { writing-mode: vertical-rl; letter-spacing: .18em; }
+
+  .scrim { display: none; }
+
+  /* ===== 正文页 ===== */
+  .page {
+    min-height: 100vh;
+    margin-left: var(--rail-actual);
+    padding: 72px clamp(28px, 5vw, 88px) 120px;
+    background: var(--paper);
+    transition: margin-left .24s cubic-bezier(.2, .7, .2, 1);
+  }
+  html.rail-closed .page { margin-left: 0; }
+
+  /* ===== 文件夹合集：一个文件里连续排多篇文档 ===== */
+  body.is-aggregate .page-head { display: none; }
+  .doc-section {
+    max-width: var(--content-max-width);
+    margin: 0 auto;
+    padding: 20px 0 8px;
+    scroll-margin-top: 16px;
+  }
+  .doc-section + .doc-section {
+    margin-top: 64px;
+    padding-top: 56px;
+    border-top: 1px solid var(--line);
+  }
+  .doc-banner { margin-bottom: 34px; }
+  .doc-banner .folio { margin-bottom: 12px; }
+  .doc-banner-title {
+    margin: 0;
+    color: var(--ink);
+    font-family: var(--font-display);
+    font-size: clamp(26px, 2.8vw, 36px);
+    font-weight: 600;
+    letter-spacing: -.015em;
+    line-height: 1.22;
+    text-wrap: balance;
+  }
+  .doc-section .markdown-body { max-width: none; margin: 0; }
+
+  .page-head { max-width: var(--content-max-width); margin: 0 auto 44px; }
+  .folio {
+    margin-bottom: 16px;
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+  }
+  .page-title {
+    margin: 0;
+    color: var(--ink);
+    font-family: var(--font-display);
+    font-size: clamp(28px, 3.1vw, 40px);
+    font-weight: 600;
+    letter-spacing: -.015em;
+    line-height: 1.22;
+    text-wrap: balance;
+  }
+
+  .markdown-body {
+    max-width: var(--content-max-width);
+    margin: 0 auto;
+    background: transparent;
+    color: var(--ink);
+    font-family: var(--font-sans);
+    font-size: var(--doc-font-size);
+    line-height: 1.82;
+    /* 把 github-markdown-css 的变量指到本模版的纸面档位 */
+    --color-fg-default: var(--ink);
+    --color-fg-muted: var(--muted);
+    --color-canvas-default: transparent;
+    --color-canvas-subtle: var(--code-bg);
+    --color-border-default: var(--line);
+    --color-border-muted: var(--line);
+    --color-neutral-muted: var(--hover);
+    --color-accent-fg: var(--accent);
+  }
+  .markdown-body h1,
+  .markdown-body h2 {
+    font-family: var(--font-display);
+    font-weight: 600;
+    letter-spacing: -.01em;
+  }
+  .markdown-body h1 { font-size: 1.62em; margin: 1.6em 0 .6em; }
+  .markdown-body h2 {
+    margin: 2.2em 0 .7em;
+    padding-bottom: .28em;
+    border-bottom: 1px solid var(--line);
+    font-size: 1.32em;
+  }
+  .markdown-body h3 { margin: 1.8em 0 .55em; font-size: 1.08em; font-weight: 700; }
+  .markdown-body h4 { margin: 1.5em 0 .5em; font-size: 1em; font-weight: 700; }
+  .markdown-body h1, .markdown-body h2, .markdown-body h3, .markdown-body h4 { scroll-margin-top: 28px; }
+  .markdown-body p { margin: 0 0 1.05em; }
+  .markdown-body a {
+    color: var(--accent);
+    text-decoration-thickness: 1px;
+    text-underline-offset: 2px;
+  }
+  .markdown-body img { max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 4px; }
+  .markdown-body hr { margin: 2.8em 0; border: 0; border-top: 1px solid var(--line); }
+  .markdown-body blockquote {
+    margin: 1.5em 0;
+    padding: .15em 0 .15em 1.05em;
+    border-left: 2px solid var(--accent);
+    background: var(--wash);
+    color: var(--muted);
+  }
+  .markdown-body blockquote > :last-child { margin-bottom: 0; }
+  .markdown-body table { display: table; width: 100%; border-collapse: collapse; font-size: .94em; }
+  .markdown-body table th,
+  .markdown-body table td { border: 1px solid var(--line); padding: 7px 11px; }
+  .markdown-body table th { background: var(--rail); font-weight: 600; }
+  .markdown-body :not(pre) > code {
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    background: var(--code-bg);
+    font-family: var(--font-mono);
+    font-size: .9em;
+  }
+  .markdown-body pre {
+    border: 1px solid #23272e;
+    border-radius: 8px;
+    background: #282c34;
+    color: #abb2bf;
+  }
+  .markdown-body pre code,
+  .markdown-body pre code.hljs { background: transparent; }
+
+  /* ===== 打印：抽屉让位，正文独占，目录单独起页 ===== */
+  .print-toc { display: none; }
+  @media print {
+    .rail, .drawer-tab, .scrim, .skip-link { display: none !important; }
+    .page { margin: 0 !important; padding: 0 !important; background: #fff; color: #000; }
+    .page-head { max-width: none; margin-bottom: 28px; }
+    .folio { color: #555; }
+    .page-title { color: #000; }
+    .markdown-body { max-width: none; font-size: 11pt; line-height: 1.65; }
+    .markdown-body a { color: inherit; text-decoration: underline; }
+    .markdown-body pre, .markdown-body table, .markdown-body blockquote { break-inside: avoid; }
+    .doc-section + .doc-section { break-before: page; margin-top: 0; padding-top: 0; border-top: 0; }
+    .print-toc { display: block; break-after: page; }
+    .print-toc .print-toc-title { margin-bottom: 20px; font-family: var(--font-display); font-size: 18px; font-weight: 600; }
+    .print-toc ul { margin: 0; padding: 0; list-style: none; }
+    .print-toc li { margin: 6px 0; font-size: 13px; }
+    .print-toc a { color: inherit; text-decoration: none; }
+  }
+
+  /* ===== 窄屏：抽屉改为覆盖式，正文占满 ===== */
+  @media (max-width: 960px) {
+    .rail {
+      width: min(86vw, 360px);
+      box-shadow: 0 24px 60px rgba(15, 20, 15, .22);
+    }
+    .page { margin-left: 0; padding: 64px 22px 96px; }
+    .page-head { margin-bottom: 34px; }
+    /* 窄屏上不用竖向书签：改成左上角的小按钮，避免压住标题 */
+    .drawer-tab {
+      top: 14px;
+      left: 14px;
+      flex-direction: row;
+      gap: 4px;
+      padding: 7px 11px;
+      border-radius: 8px;
+    }
+    .drawer-tab-text { writing-mode: horizontal-tb; letter-spacing: .02em; }
+    .drawer-tab svg { width: 13px; height: 13px; }
+    .scrim {
+      position: fixed;
+      inset: 0;
+      z-index: 35;
+      display: block;
+      background: rgba(12, 16, 12, .42);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity .2s ease;
+    }
+    html:not(.rail-closed) .scrim { opacity: 1; pointer-events: auto; }
+    html:not(.rail-closed) body { overflow: hidden; }
+  }
+</style>
+<noscript>
+  <style>
+    /* 没有 JS 时抽屉打不开，窄屏直接让位给正文 */
+    @media (max-width: 960px) {
+      .rail, .drawer-tab, .scrim { display: none !important; }
+      .page { margin-left: 0 !important; }
+    }
+  </style>
+</noscript>
+<!-- 模板变量（--var accent=… 等）：没有覆盖时下面的样式块为空 -->
+<style>{{VARS_CSS}}</style>
+<!-- 全宽模式：由渲染器注入，隐藏抽屉并放开正文宽度 -->
+<style>{{WIDTH_VARS}}</style>
+</head>
+<body{{BODY_CLASS}}>
+<a class="skip-link" href="#doc">跳到正文</a>
+
+<button class="drawer-tab sidebar-toggle" id="railOpen" type="button" aria-controls="rail" aria-expanded="true">
+  <span class="drawer-tab-text">目录</span>
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+</button>
+
+<aside class="rail sidebar" id="rail" aria-label="文档导航">
+  <div class="rail-head">
+    <span class="rail-brand-name">md2x</span>
+    <button class="rail-close sidebar-toggle" id="railClose" type="button" aria-controls="rail" aria-expanded="true" aria-label="收起目录">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>
+    </button>
+  </div>
+
+  <div class="tabs" role="tablist" aria-label="文档导航视图">
+    <button class="tab" id="tab-files" type="button" role="tab" aria-selected="true" aria-controls="panel-files">目录文件</button>
+    <button class="tab" id="tab-toc" type="button" role="tab" aria-selected="false" aria-controls="panel-toc" tabindex="-1">章节目录</button>
+  </div>
+
+  <div class="rail-body" id="railBody">
+    <nav class="files" id="panel-files" role="tabpanel" aria-labelledby="tab-files">
+      {{DOC_TREE}}
+      <p class="empty files-empty">这份文档没有同目录文件可列出。用 <code>md2x preview 文件夹</code> 预览即可看到完整目录。</p>
+    </nav>
+    <div class="chapters" id="panel-toc" role="tabpanel" aria-labelledby="tab-toc" hidden>
+      {{TOC_GROUPS}}
+      <p class="empty toc-empty">本文没有可跳转的标题。</p>
+    </div>
+  </div>
+</aside>
+
+<div class="scrim" id="scrim" aria-hidden="true"></div>
+
+<main class="page main-content" id="doc">
+  {{PRINT_TOC}}
+  <header class="page-head">
+    <div class="folio">{{DOC_PATH}}</div>
+    <h1 class="page-title">{{TITLE}}</h1>
+  </header>
+  <article class="{{BODY_WRAPPER}}">{{BODY}}</article>
+</main>
+
+<script>
+  (function () {
+    var root = document.documentElement;
+    var rail = document.getElementById('rail');
+    var railBody = document.getElementById('railBody');
+    var openBtn = document.getElementById('railOpen');
+    var closeBtn = document.getElementById('railClose');
+    var scrim = document.getElementById('scrim');
+    var tabs = Array.prototype.slice.call(document.querySelectorAll('.rail [role="tab"]'));
+    var filesTab = document.getElementById('tab-files');
+    var tocTab = document.getElementById('tab-toc');
+
+    function narrow() {
+      return window.matchMedia && window.matchMedia('(max-width: 960px)').matches;
+    }
+
+    /* ---- 抽屉 ---- */
+    function setRail(open, persist) {
+      root.classList.toggle('rail-closed', !open);
+      openBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      closeBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      // 收起后整条抽屉不可聚焦，避免 Tab 把焦点带进屏幕外
+      if (open) {
+        rail.removeAttribute('inert');
+        rail.removeAttribute('aria-hidden');
+      } else {
+        rail.setAttribute('inert', '');
+        rail.setAttribute('aria-hidden', 'true');
+      }
+      if (persist) {
+        try { localStorage.setItem('md2x.catalog.rail', open ? 'open' : 'closed'); } catch (e) {}
+      }
+    }
+    openBtn.addEventListener('click', function () { setRail(true, true); });
+    closeBtn.addEventListener('click', function () {
+      setRail(false, true);
+      openBtn.focus();
+    });
+    scrim.addEventListener('click', function () {
+      setRail(false, true);
+      openBtn.focus();
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && narrow() && !root.classList.contains('rail-closed')) {
+        setRail(false, true);
+        openBtn.focus();
+      }
+    });
+    setRail(!root.classList.contains('rail-closed'), false);
+    // 从宽屏缩到窄屏时收起抽屉，避免它突然盖住刚看的内容。
+    if (window.matchMedia) {
+      var mq = window.matchMedia('(max-width: 960px)');
+      var onNarrow = function (e) { if (e.matches) setRail(false, false); };
+      if (mq.addEventListener) mq.addEventListener('change', onNarrow);
+      else if (mq.addListener) mq.addListener(onNarrow);
+      // 少数环境（含部分 WebView）不会派发 media change，补一层 resize 兜底。
+      window.addEventListener('resize', function () {
+        requestAnimationFrame(function () {
+          if (narrow() && !root.classList.contains('rail-closed')) setRail(false, false);
+        });
+      }, { passive: true });
+    }
+
+    /* ---- 目录文件 / 章节目录 ---- */
+    function panelOf(tab) { return document.getElementById(tab.getAttribute('aria-controls')); }
+    function selectTab(tab, focus) {
+      tabs.forEach(function (t) {
+        var on = t === tab;
+        t.setAttribute('aria-selected', on ? 'true' : 'false');
+        t.tabIndex = on ? 0 : -1;
+        var panel = panelOf(t);
+        if (panel) panel.hidden = !on;
+      });
+      if (focus) tab.focus();
+      if (tab === tocTab) syncTOC(true);
+      try { localStorage.setItem('md2x.catalog.tab', tab === tocTab ? 'toc' : 'files'); } catch (e) {}
+    }
+    tabs.forEach(function (tab) {
+      tab.addEventListener('click', function () { selectTab(tab, false); });
+      tab.addEventListener('keydown', function (e) {
+        var i = tabs.indexOf(tab), next = null;
+        if (e.key === 'ArrowRight' || e.key === 'ArrowDown') next = tabs[(i + 1) % tabs.length];
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') next = tabs[(i - 1 + tabs.length) % tabs.length];
+        if (e.key === 'Home') next = tabs[0];
+        if (e.key === 'End') next = tabs[tabs.length - 1];
+        if (next) { e.preventDefault(); selectTab(next, true); }
+      });
+    });
+
+    /* ---- 当前文档：合集按 section 切换，单页只有一篇 ---- */
+    var sections = Array.prototype.slice.call(document.querySelectorAll('.doc-section'));
+    var aggregate = sections.length > 0;
+    var sectionHeads = sections.map(function (section) {
+      return section.querySelectorAll('.markdown-body h1, .markdown-body h2, .markdown-body h3, .markdown-body h4');
+    });
+    var tocGroups = Array.prototype.slice.call(document.querySelectorAll('#panel-toc .toc[data-doc]'));
+    var fileLinks = Array.prototype.slice.call(document.querySelectorAll('#panel-files .doc-link'));
+
+    function showDoc(id) {
+      if (!aggregate) return;
+      fileLinks.forEach(function (a) {
+        var on = a.getAttribute('href') === '#' + id;
+        a.classList.toggle('is-current', on);
+        if (on) a.setAttribute('aria-current', 'page');
+        else a.removeAttribute('aria-current');
+      });
+      tocGroups.forEach(function (ul) {
+        ul.classList.toggle('is-current', ul.getAttribute('data-doc') === id);
+      });
+      updateTOCEmpty();
+    }
+
+    function updateTOCEmpty() {
+      var empty = document.querySelector('.toc-empty');
+      if (!empty) return;
+      var current = document.querySelector('#panel-toc .toc.is-current');
+      var links = current ? current.querySelectorAll('a') : document.querySelectorAll('#panel-toc .toc a');
+      empty.hidden = links.length > 0;
+      if (aggregate) empty.textContent = '本篇没有可跳转的标题。';
+    }
+
+    function currentSectionIndex() {
+      var max = document.documentElement.scrollHeight - window.innerHeight;
+      // 最后一篇往往到不了页面顶端，滚到底时直接认它。
+      if (max > 8 && window.scrollY >= max - 4) return sections.length - 1;
+      var idx = 0;
+      for (var i = 0; i < sections.length; i++) {
+        if (sections[i].getBoundingClientRect().top <= 96) idx = i;
+        else break;
+      }
+      return idx;
+    }
+
+    fileLinks.forEach(function (a) {
+      a.addEventListener('click', function () {
+        var href = a.getAttribute('href') || '';
+        if (href.charAt(0) === '#') showDoc(href.slice(1));
+      });
+    });
+
+    var hasFiles = fileLinks.length > 0;
+    var tocLinks = {};
+    var allTOCLinks = document.querySelectorAll('#panel-toc .toc a[href^="#"]');
+    Array.prototype.forEach.call(allTOCLinks, function (a) {
+      tocLinks[a.getAttribute('href')] = a;
+    });
+    var hasTOC = allTOCLinks.length > 0;
+    var tocEmpty = document.querySelector('.toc-empty');
+    if (tocEmpty) tocEmpty.hidden = hasTOC;
+    updateTOCEmpty();
+
+    var savedTab = null;
+    try { savedTab = localStorage.getItem('md2x.catalog.tab'); } catch (e) {}
+    var wantTOC = !hasFiles || (savedTab === 'toc' && hasTOC);
+    selectTab(wantTOC && hasTOC ? tocTab : filesTab, false);
+
+    if (aggregate) showDoc(sections[currentSectionIndex()].id);
+
+    /* 当前文件滚进可视区，长目录里不必再找 */
+    function scrollCurrentFile() {
+      var currentFile = document.querySelector('#panel-files .doc-link.is-current');
+      if (!currentFile || !railBody) return;
+      var cr = currentFile.getBoundingClientRect();
+      var br = railBody.getBoundingClientRect();
+      if (cr.top < br.top || cr.bottom > br.bottom) {
+        railBody.scrollTop += cr.top - br.top - 20;
+      }
+    }
+    scrollCurrentFile();
+
+    /* ---- 章节滚动高亮 ---- */
+    var activeLink = null;
+    var heads = document.querySelectorAll('.markdown-body h1, .markdown-body h2, .markdown-body h3, .markdown-body h4');
+
+    function keepVisible(link) {
+      if (!railBody || document.getElementById('panel-toc').hidden) return;
+      var lr = link.getBoundingClientRect();
+      var br = railBody.getBoundingClientRect();
+      if (lr.top < br.top + 48) railBody.scrollTop -= (br.top + 48 - lr.top);
+      else if (lr.bottom > br.bottom - 20) railBody.scrollTop += (lr.bottom - br.bottom + 20);
+    }
+    function syncTOC(force) {
+      if (!heads) return;
+      var scope = heads;
+      var section = null;
+      if (aggregate) {
+        var idx = currentSectionIndex();
+        section = sections[idx];
+        showDoc(section.id);
+        scope = sectionHeads[idx];
+      }
+      var cur = null;
+      for (var j = 0; j < scope.length; j++) {
+        if (scope[j].getBoundingClientRect().top <= 96) cur = scope[j];
+        else break;
+      }
+      // 还没滚过第一个标题时，把它当作当前章节，目录不至于一片空白。
+      if (!cur && scope.length) cur = scope[0];
+      var link = cur && cur.id ? tocLinks['#' + cur.id] : null;
+      if (link === activeLink) {
+        if (section) scrollCurrentFile();
+        return;
+      }
+      if (activeLink) activeLink.classList.remove('is-active');
+      activeLink = link;
+      if (activeLink) {
+        activeLink.classList.add('is-active');
+        if (!force) keepVisible(activeLink);
+      }
+      if (section) scrollCurrentFile();
+    }
+    var raf = 0;
+    window.addEventListener('scroll', function () {
+      if (raf) return;
+      raf = requestAnimationFrame(function () { raf = 0; syncTOC(false); });
+    }, { passive: true });
+    window.addEventListener('resize', function () { syncTOC(true); });
+    window.addEventListener('hashchange', function () { syncTOC(true); });
+    syncTOC(true);
+
+    /* 先高亮代码，再算一次章节位置：高亮会改变代码块高度 */
+    try { if (window.hljs) hljs.highlightAll(); } catch (e) {}
+    syncTOC(true);
+  })();
+</script>
+</body>
+</html>

@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	md2x "github.com/yujinping/md2x"
+	"github.com/yujinping/md2x/internal/config"
 	"github.com/yujinping/md2x/internal/preview"
 	"github.com/yujinping/md2x/internal/render"
 )
@@ -20,7 +21,7 @@ import (
 const usageText = `md2x — Markdown / DBML to self-contained HTML
 
 Usage:
-  md2x render <input> [flags]
+  md2x render <file|dir> [flags]
   md2x preview <file|dir> [flags]
   md2x templates [--json]
   md2x skill <show|install> [flags]
@@ -32,6 +33,7 @@ Run "md2x <command> -h" for command flags.
 Examples:
   md2x render README.md
   md2x render schema.dbml -o schema.html --theme dark
+  md2x render docs/ -o docs.html
   md2x preview docs/ --json --no-open
   md2x preview README.md
 `
@@ -169,6 +171,45 @@ func jsonRequested(args []string) bool {
 	return false
 }
 
+// applyConfigDefaults fills --template/--theme from the user config only when
+// the flag was not given on the command line. Flags always win.
+func applyConfigDefaults(fs *flag.FlagSet, template, theme, diagram *string) error {
+	needTemplate := !flagWasSet(fs, "template")
+	needTheme := !flagWasSet(fs, "theme")
+	needDiagram := !flagWasSet(fs, "diagram")
+	if !needTemplate && !needTheme && !needDiagram {
+		return nil
+	}
+	cfg, _, err := config.Load()
+	if err != nil {
+		return err
+	}
+	if needTemplate && strings.TrimSpace(cfg.Template) != "" {
+		*template = strings.TrimSpace(cfg.Template)
+	}
+	if needTheme && strings.TrimSpace(cfg.Theme) != "" {
+		*theme = strings.TrimSpace(cfg.Theme)
+	}
+	if needDiagram && strings.TrimSpace(cfg.Diagram) != "" {
+		*diagram = strings.TrimSpace(cfg.Diagram)
+	}
+	return nil
+}
+
+func flagWasSet(fs *flag.FlagSet, name string) bool {
+	set := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == name {
+			set = true
+		}
+	})
+	return set
+}
+
+func normalizedDiagram(mode string) (string, error) {
+	return render.NormalizeDiagramMode(mode)
+}
+
 func normalizedTheme(theme string) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(theme)) {
 	case "", "auto":
@@ -237,6 +278,7 @@ type renderPayload struct {
 	Kind       string   `json:"kind"`
 	Title      string   `json:"title"`
 	Bytes      int      `json:"bytes"`
+	Docs       int      `json:"docs,omitempty"`
 	Headings   int      `json:"headings,omitempty"`
 	Tables     int      `json:"tables,omitempty"`
 	Refs       int      `json:"refs,omitempty"`
@@ -250,6 +292,7 @@ func cmdRender(args []string) int {
 		output    string
 		theme     string
 		template  string
+		diagram   string
 		title     string
 		fullWidth bool
 		jsonMode  bool
@@ -259,26 +302,32 @@ func cmdRender(args []string) int {
 	fs.StringVar(&output, "o", "", "output HTML path, or - for stdout")
 	fs.StringVar(&output, "output", "", "output HTML path, or - for stdout")
 	fs.StringVar(&theme, "theme", "auto", "auto, light or dark")
-	fs.StringVar(&template, "template", "", "sample, docs, paper, or a template path")
+	fs.StringVar(&template, "template", "", "template id or path (default: config or sample)")
+	fs.StringVar(&diagram, "diagram", "auto", "auto, d2, svg or mermaid")
 	fs.StringVar(&title, "title", "", "override the document title")
 	fs.BoolVar(&fullWidth, "full-width", false, "remove the reading-width cap")
 	fs.BoolVar(&jsonMode, "json", false, "print one JSON object")
 	fs.StringVar(&sourceTyp, "type", "auto", "auto, markdown or dbml")
 	fs.Var(&vars, "var", "template CSS variable override, key=value (repeatable)")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, `Usage: md2x render <input> [flags]
+		fmt.Fprintln(os.Stderr, `Usage: md2x render <file|dir> [flags]
+
+A file renders to one HTML page. A directory is merged into a single
+self-contained HTML file; the default output is <dir>.html.
 
 Flags:
   -o, --output <path>   output path; "-" writes HTML to stdout
       --theme <name>    auto (default), light, dark
-      --template <name> sample (default), docs, paper, or a path
+      --template <name> docs, catalog, paper, or a path (default: config or sample)
+      --diagram <mode>  auto (default), d2, svg or mermaid
       --title <text>    override the title
       --full-width      remove the reading-width cap
       --type <kind>     auto (default), markdown, dbml
       --var key=value   template CSS variable override (repeatable)
       --json            print one JSON object
 
-Default output is the input path with a .html extension.`)
+Default output is the input path with a .html extension.
+Defaults for --template/--theme come from ~/.config/md2x/config.toml; flags win.`)
 	}
 	positional, err := parseFlags(fs, args)
 	if err != nil {
@@ -287,11 +336,23 @@ Default output is the input path with a .html extension.`)
 	if len(positional) != 1 {
 		return flagError("render", jsonMode, errors.New("exactly one input file is required"))
 	}
+	if err := applyConfigDefaults(fs, &template, &theme, &diagram); err != nil {
+		return fail("render", jsonMode, err)
+	}
 	theme, err = normalizedTheme(theme)
 	if err != nil {
 		return flagError("render", jsonMode, err)
 	}
+	diagram, err = normalizedDiagram(diagram)
+	if err != nil {
+		return flagError("render", jsonMode, err)
+	}
 	input := positional[0]
+	if input != "-" {
+		if info, statErr := os.Stat(input); statErr == nil && info.IsDir() {
+			return cmdAggregate(input, output, template, theme, diagram, title, fullWidth, jsonMode, vars)
+		}
+	}
 	kind, err := detectKind(input, sourceTyp)
 	if err != nil {
 		return flagError("render", jsonMode, err)
@@ -312,6 +373,7 @@ Default output is the input path with a .html extension.`)
 		Vars:      map[string]string(vars),
 		FullWidth: fullWidth,
 		Title:     title,
+		Diagram:   diagram,
 	}
 	if input != "-" {
 		opts.BaseDir = filepath.Dir(input)
@@ -391,6 +453,7 @@ func cmdPreview(args []string) int {
 	var (
 		theme     string
 		template  string
+		diagram   string
 		title     string
 		fullWidth bool
 		jsonMode  bool
@@ -398,7 +461,8 @@ func cmdPreview(args []string) int {
 		vars      kvFlag
 	)
 	fs.StringVar(&theme, "theme", "auto", "auto, light or dark")
-	fs.StringVar(&template, "template", "", "sample, docs, paper, or a template path")
+	fs.StringVar(&template, "template", "", "template id or path (default: config or sample)")
+	fs.StringVar(&diagram, "diagram", "auto", "auto, d2, svg or mermaid")
 	fs.StringVar(&title, "title", "", "override the folder homepage title")
 	fs.BoolVar(&fullWidth, "full-width", false, "remove the reading-width cap")
 	fs.BoolVar(&jsonMode, "json", false, "print one JSON object")
@@ -413,12 +477,15 @@ rendered README.md when one sits at the directory root.
 
 Flags:
       --theme <name>    auto (default), light, dark
-      --template <name> sample (default), docs, paper, or a path
+      --template <name> docs, catalog, paper, or a path (default: config or sample)
+      --diagram <mode>  auto (default), d2, svg or mermaid
       --title <text>    override the folder homepage / page title
       --full-width      remove the reading-width cap
       --var key=value   template CSS variable override (repeatable)
       --no-open         render only; print the output path
-      --json            print one JSON object (paths, pages, warnings)`)
+      --json            print one JSON object (paths, pages, warnings)
+
+Defaults for --template/--theme come from ~/.config/md2x/config.toml; flags win.`)
 	}
 	positional, err := parseFlags(fs, args)
 	if err != nil {
@@ -427,7 +494,14 @@ Flags:
 	if len(positional) != 1 {
 		return flagError("preview", jsonMode, errors.New("exactly one file or directory is required"))
 	}
+	if err := applyConfigDefaults(fs, &template, &theme, &diagram); err != nil {
+		return fail("preview", jsonMode, err)
+	}
 	theme, err = normalizedTheme(theme)
+	if err != nil {
+		return flagError("preview", jsonMode, err)
+	}
+	diagram, err = normalizedDiagram(diagram)
 	if err != nil {
 		return flagError("preview", jsonMode, err)
 	}
@@ -438,6 +512,7 @@ Flags:
 		Vars:      map[string]string(vars),
 		FullWidth: fullWidth,
 		Title:     title,
+		Diagram:   diagram,
 	})
 	if err != nil {
 		return fail("preview", jsonMode, err)
@@ -461,6 +536,71 @@ Flags:
 		fmt.Fprintln(os.Stderr, "md2x preview: warning:", warning)
 	}
 	return 0
+}
+
+// cmdAggregate merges a folder into one self-contained HTML file. It reuses the
+// render command's flags so "md2x render docs/ -o docs.html" is the obvious entry.
+func cmdAggregate(input, output, template, theme, diagram, title string, fullWidth, jsonMode bool, vars kvFlag) int {
+	if output == "" {
+		output = defaultBundleOutput(input)
+	}
+	if jsonMode && output == "-" {
+		return flagError("render", true, errors.New("--json cannot be combined with stdout output"))
+	}
+	res, err := render.Aggregate(input, render.AggregateOptions{
+		Template:  template,
+		Theme:     theme,
+		Vars:      map[string]string(vars),
+		FullWidth: fullWidth,
+		Title:     title,
+		Diagram:   diagram,
+	})
+	if err != nil {
+		return fail("render", jsonMode, err)
+	}
+	if output == "-" {
+		if _, err := os.Stdout.Write(res.HTML); err != nil {
+			return fail("render", jsonMode, err)
+		}
+		if !jsonMode {
+			return 0
+		}
+	}
+	absOutput := output
+	if output != "-" {
+		if err := writeHTML(output, res.HTML); err != nil {
+			return fail("render", jsonMode, err)
+		}
+		absOutput, _ = filepath.Abs(output)
+	}
+	if jsonMode {
+		emitJSON(renderPayload{
+			OK:         true,
+			Command:    "render",
+			Input:      inputLabel(input),
+			Output:     absOutput,
+			Kind:       "bundle",
+			Title:      res.Title,
+			Bytes:      len(res.HTML),
+			Docs:       res.Docs,
+			Headings:   res.Headings,
+			HasMermaid: res.HasMermaid,
+			Warnings:   nonNil(res.Warnings),
+		})
+		return 0
+	}
+	if output != "-" {
+		fmt.Println(absOutput)
+	}
+	return 0
+}
+
+func defaultBundleOutput(input string) string {
+	clean := filepath.Clean(input)
+	if clean == "." || clean == string(filepath.Separator) {
+		return "bundle.html"
+	}
+	return clean + ".html"
 }
 
 func cmdTemplates(args []string) int {

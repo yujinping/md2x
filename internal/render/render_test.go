@@ -8,7 +8,7 @@ import (
 
 func TestMarkdownBaseline(t *testing.T) {
 	path := "testdata/a.md"
-	res, err := MarkdownFile(path, Options{Theme: "light"})
+	res, err := MarkdownFile(path, Options{Theme: "light", Diagram: "mermaid"})
 	if err != nil {
 		t.Fatalf("render baseline: %v", err)
 	}
@@ -53,7 +53,7 @@ func TestRewriteLinks(t *testing.T) {
 }
 
 func TestTemplatesRender(t *testing.T) {
-	for _, id := range []string{"sample", "docs", "paper"} {
+	for _, id := range []string{"sample", "docs", "catalog", "paper"} {
 		tpl, err := LoadTemplate(id)
 		if err != nil {
 			t.Fatalf("%s: %v", id, err)

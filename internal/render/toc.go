@@ -10,6 +10,7 @@ import (
 var (
 	headingRE = regexp.MustCompile(`(?s)<h([1-6])([^>]*)>(.*?)</h[1-6]>`)
 	idRE      = regexp.MustCompile(`\bid="([^"]*)"`)
+	idAttrRE  = regexp.MustCompile(`\s+id="[^"]*"`)
 	tagRE     = regexp.MustCompile(`<[^>]+>`)
 )
 
@@ -23,6 +24,13 @@ type heading struct {
 // rewritten body plus a flat TOC (indentation follows heading level). The flat
 // shape matches the built-in templates, which wrap {{TOC}} in a single <ul>.
 func buildTOC(body string) (string, string, int) {
+	body, heads := ensureHeadingIDs(body, "")
+	return body, tocItems(heads), len(heads)
+}
+
+// ensureHeadingIDs normalizes heading ids and optionally prefixes them with a
+// document id (used by folder aggregation so same-named headings do not clash).
+func ensureHeadingIDs(body, prefix string) (string, []heading) {
 	heads := make([]heading, 0, 16)
 	used := map[string]int{}
 	next := 0
@@ -44,6 +52,7 @@ func buildTOC(body string) (string, string, int) {
 		if text == "" {
 			return m
 		}
+		hadID := id != ""
 		if id == "" {
 			next++
 			id = slugify(text)
@@ -56,19 +65,26 @@ func buildTOC(body string) (string, string, int) {
 			id = fmt.Sprintf("%s-%d", id, n+1)
 		} else {
 			used[id] = 1
-			// Rewrite only when the id was missing, so goldmark's own ids win.
-			if !idRE.MatchString(attrs) {
-				attrs += ` id="` + html.EscapeString(id) + `"`
-				m = "<h" + sub[1] + attrs + ">" + inner + "</h" + sub[1] + ">"
-			}
 		}
-		heads = append(heads, heading{level: level, id: id, text: text})
+		finalID := id
+		if prefix != "" {
+			finalID = prefix + id
+		}
+		// Rewrite when the id was missing, or always when prefixing a bundle
+		// section: goldmark's own ids must move under the document prefix too.
+		if !hadID || prefix != "" {
+			attrs = idAttrRE.ReplaceAllString(attrs, "")
+			attrs += ` id="` + html.EscapeString(finalID) + `"`
+			m = "<h" + sub[1] + attrs + ">" + inner + "</h" + sub[1] + ">"
+		}
+		heads = append(heads, heading{level: level, id: finalID, text: text})
 		return m
 	})
+	return body, heads
+}
 
-	if len(heads) == 0 {
-		return body, "", 0
-	}
+// tocItems renders one flat <li> list (without the surrounding <ul>).
+func tocItems(heads []heading) string {
 	var b strings.Builder
 	for _, h := range heads {
 		indent := (h.level - 1) * 16
@@ -83,7 +99,7 @@ func buildTOC(body string) (string, string, int) {
 		b.WriteString(html.EscapeString(h.text))
 		b.WriteString(`</a></li>`)
 	}
-	return body, b.String(), len(heads)
+	return b.String()
 }
 
 func slugify(s string) string {

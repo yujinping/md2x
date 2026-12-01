@@ -38,7 +38,7 @@ type Template struct {
 	Meta TemplateMeta
 }
 
-var builtinTemplates = []string{"sample", "docs", "paper"}
+var builtinTemplates = []string{"sample", "docs", "catalog", "paper"}
 
 // BuiltinTemplates returns the IDs of the templates embedded in the binary.
 func BuiltinTemplates() []string {
@@ -150,14 +150,19 @@ func ListTemplates() ([]TemplateInfo, error) {
 
 // TemplateOptions controls how a rendered body is placed into a template.
 type TemplateOptions struct {
-	Title      string
-	Theme      string // auto | light | dark
-	FullWidth  bool
-	Vars       map[string]string
-	TOC        string
-	HasMermaid bool
-	MermaidJS  string
-	MermaidELK string
+	Title       string
+	DocPath     string
+	Theme       string // auto | light | dark
+	FullWidth   bool
+	Vars        map[string]string
+	TOC         string
+	TOCGroups   string // prebuilt per-document TOC lists; overrides TOC when set
+	DocTree     string
+	BodyClass   string // extra <body> class attribute, e.g. class="is-aggregate"
+	BodyWrapper string // class for the outer body wrapper (default markdown-body)
+	HasMermaid  bool
+	MermaidJS   string
+	MermaidELK  string
 }
 
 // FillTemplate replaces every supported placeholder. Placeholders in the user
@@ -195,7 +200,15 @@ func FillTemplate(t *Template, body string, opts TemplateOptions) (string, error
 .markdown-body { max-width: 100% !important; }`
 	}
 
+	bodyWrapper := strings.TrimSpace(opts.BodyWrapper)
+	if bodyWrapper == "" {
+		bodyWrapper = "markdown-body"
+	}
 	toc := opts.TOC
+	tocGroups := opts.TOCGroups
+	if tocGroups == "" && toc != "" {
+		tocGroups = `<ul class="toc">` + toc + `</ul>`
+	}
 	printTOC := ""
 	if toc != "" {
 		printTOC = `<nav class="print-toc"><div class="print-toc-title">目录</div><ul>` + toc + `</ul></nav>`
@@ -203,14 +216,18 @@ func FillTemplate(t *Template, body string, opts TemplateOptions) (string, error
 
 	replacer := strings.NewReplacer(
 		"{{TITLE}}", title,
+		"{{DOC_PATH}}", html.EscapeString(opts.DocPath),
 		"{{GITHUB_MD_CSS}}", githubCSS,
 		"{{ATOM_ONE_DARK_CSS}}", atomCSS,
 		"{{HIGHLIGHT_JS}}", highlightJS,
 		"{{TOC}}", toc,
+		"{{TOC_GROUPS}}", tocGroups,
+		"{{BODY_CLASS}}", opts.BodyClass,
+		"{{BODY_WRAPPER}}", bodyWrapper,
 		"{{SKILL_METADATA}}", "",
 		"{{WIDTH_VARS}}", widthVars,
 		"{{THEME_LOCK}}", theme,
-		"{{DOC_TREE}}", "",
+		"{{DOC_TREE}}", opts.DocTree,
 		"{{PRINT_TOC}}", printTOC,
 		"{{VARS_CSS}}", varsCSS,
 	)

@@ -3,6 +3,7 @@
 package preview
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -29,6 +31,7 @@ type Options struct {
 	Vars      map[string]string
 	FullWidth bool
 	Title     string
+	Diagram   string
 }
 
 // Page is one rendered source file.
@@ -40,6 +43,10 @@ type Page struct {
 	Kind     string   `json:"kind"`
 	Bytes    int      `json:"bytes"`
 	Warnings []string `json:"warnings,omitempty"`
+
+	// needsDocTree is true when the chosen template has a sidebar navigation
+	// slot; preview fills it after every page title is known.
+	needsDocTree bool
 }
 
 // Result describes a completed preview.
@@ -100,7 +107,11 @@ func Run(path string, opts Options) (*Result, error) {
 		if err != nil {
 			return nil, err
 		}
-		res.Pages = []Page{*page}
+		pages := []Page{*page}
+		if err := injectDocTree(pages); err != nil {
+			return nil, err
+		}
+		res.Pages = pages
 		res.Output = page.Output
 	} else {
 		res.Kind = "folder"
@@ -113,6 +124,9 @@ func Run(path string, opts Options) (*Result, error) {
 		}
 		res.Pages = pages
 		res.Warnings = append(res.Warnings, warnings...)
+		if err := injectDocTree(pages); err != nil {
+			return nil, err
+		}
 		res.Output = filepath.Join(target, "index.html")
 		if home := homePage(pages); home != nil {
 			// README.md is the folder homepage: serve its render as index.html.
@@ -218,6 +232,9 @@ func renderPage(input, target, rel string, opts Options, rewriteLinks bool) (*Pa
 		Vars:         opts.Vars,
 		FullWidth:    opts.FullWidth,
 		Title:        opts.Title,
+		SourcePath:   filepath.ToSlash(rel),
+		DocTree:      render.DocTreeMarker,
+		Diagram:      opts.Diagram,
 		RewriteLinks: rewriteLinks,
 	})
 	if err != nil {
@@ -227,13 +244,14 @@ func renderPage(input, target, rel string, opts Options, rewriteLinks bool) (*Pa
 		return nil, err
 	}
 	return &Page{
-		Input:    input,
-		Output:   outPath,
-		Rel:      filepath.ToSlash(rel),
-		Title:    res.Title,
-		Kind:     res.Kind,
-		Bytes:    len(res.HTML),
-		Warnings: res.Warnings,
+		Input:        input,
+		Output:       outPath,
+		Rel:          filepath.ToSlash(rel),
+		Title:        res.Title,
+		Kind:         res.Kind,
+		Bytes:        len(res.HTML),
+		Warnings:     res.Warnings,
+		needsDocTree: res.UsesDocTree,
 	}, nil
 }
 
@@ -306,6 +324,96 @@ func renderFolder(root, target string, opts Options) ([]Page, []string, error) {
 	}
 	sort.Slice(pages, func(i, j int) bool { return pages[i].Rel < pages[j].Rel })
 	return pages, warnings, nil
+}
+
+// injectDocTree fills the sidebar file list of templates that declare a
+// {{DOC_TREE}} slot. Pages are rendered before the full list of titles is
+// known, so the slot is filled in a second, cheap pass over the written HTML.
+func injectDocTree(pages []Page) error {
+	if len(pages) == 0 {
+		return nil
+	}
+	needed := false
+	for _, p := range pages {
+		if p.needsDocTree {
+			needed = true
+			break
+		}
+	}
+	if !needed {
+		return nil
+	}
+
+	// A single page has no directory to navigate; leave the file tab empty and
+	// let the template fall back to the chapter list.
+	if len(pages) < 2 {
+		for i := range pages {
+			if !pages[i].needsDocTree {
+				continue
+			}
+			raw, err := os.ReadFile(pages[i].Output)
+			if err != nil {
+				return err
+			}
+			raw = bytes.ReplaceAll(raw, []byte(render.DocTreeMarker), nil)
+			if err := writeFile(pages[i].Output, raw); err != nil {
+				return err
+			}
+			pages[i].Bytes = len(raw)
+		}
+		return nil
+	}
+
+	items := make([]render.NavItem, len(pages))
+	for i, p := range pages {
+		title := strings.TrimSpace(p.Title)
+		if title == "" {
+			title = filepath.Base(p.Rel)
+		}
+		items[i] = render.NavItem{Title: title, Path: p.Rel, Kind: p.Kind}
+	}
+	for i := range pages {
+		if !pages[i].needsDocTree {
+			continue
+		}
+		for j := range items {
+			items[j].Href = navHref(pages[i].Rel, pages[j].Rel)
+		}
+		nav := render.DocTreeHTML(items, navHref(pages[i].Rel, pages[i].Rel))
+		raw, err := os.ReadFile(pages[i].Output)
+		if err != nil {
+			return err
+		}
+		marker := []byte(render.DocTreeMarker)
+		if !bytes.Contains(raw, marker) {
+			continue
+		}
+		raw = bytes.ReplaceAll(raw, marker, []byte(nav))
+		if err := writeFile(pages[i].Output, raw); err != nil {
+			return err
+		}
+		pages[i].Bytes = len(raw)
+	}
+	return nil
+}
+
+// navHref returns a URL path from one rendered page to another, keeping the
+// result valid when the preview is opened from file://.
+func navHref(fromRel, toRel string) string {
+	from := path.Dir(path.Clean(filepath.ToSlash(fromRel) + ".html"))
+	target := filepath.ToSlash(toRel) + ".html"
+	rel, err := filepath.Rel(from, target)
+	if err != nil {
+		rel = target
+	}
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	for i, part := range parts {
+		if part == "." || part == ".." {
+			continue
+		}
+		parts[i] = url.PathEscape(part)
+	}
+	return strings.Join(parts, "/")
 }
 
 // isHomeDoc reports whether rel is a README at the root of the previewed folder.

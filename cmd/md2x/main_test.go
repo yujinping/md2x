@@ -5,8 +5,25 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
+
+// Keep tests hermetic: never pick up the developer's real user config.
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "md2x-config")
+	if err != nil {
+		panic(err)
+	}
+	path := filepath.Join(dir, "config.toml")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		panic(err)
+	}
+	os.Setenv("MD2X_CONFIG", path)
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
 
 func TestParseFlagsInterspersed(t *testing.T) {
 	fs := newFlagSet("test")
@@ -142,5 +159,108 @@ func TestCLIErrorJSON(t *testing.T) {
 	}
 	if payload.OK || payload.Error == "" {
 		t.Fatalf("unexpected payload: %+v", payload)
+	}
+}
+
+func TestCLIConfigDefaults(t *testing.T) {
+	root := t.TempDir()
+	cfg := filepath.Join(root, "config.toml")
+	if err := os.WriteFile(cfg, []byte("template = \"catalog\"\ntheme = \"dark\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MD2X_CONFIG", cfg)
+
+	input := filepath.Join(root, "a.md")
+	if err := os.WriteFile(input, []byte("# Hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(root, "a.html")
+	if _, code := captureRun(t, "render", input, "-o", out, "--json"); code != 0 {
+		t.Fatalf("exit = %d", code)
+	}
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	html := string(data)
+	for _, want := range []string{`aria-label="文档导航"`, `data-theme="dark"`} {
+		if !strings.Contains(html, want) {
+			t.Errorf("config default not applied: missing %q", want)
+		}
+	}
+}
+
+func TestCLIFlagOverridesConfig(t *testing.T) {
+	root := t.TempDir()
+	cfg := filepath.Join(root, "config.toml")
+	if err := os.WriteFile(cfg, []byte("template = \"catalog\"\ntheme = \"dark\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MD2X_CONFIG", cfg)
+
+	input := filepath.Join(root, "a.md")
+	if err := os.WriteFile(input, []byte("# Hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(root, "a.html")
+	if _, code := captureRun(t, "render", input, "-o", out, "--template", "sample", "--theme", "light", "--json"); code != 0 {
+		t.Fatalf("exit = %d", code)
+	}
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	html := string(data)
+	if strings.Contains(html, `aria-label="文档导航"`) {
+		t.Error("flag did not override the config template")
+	}
+	if !strings.Contains(html, `data-theme="light"`) {
+		t.Error("flag did not override the config theme")
+	}
+}
+
+func TestCLIRenderDirectory(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("# Home\n\n[a](a.md)\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "a.md"), []byte("# A\n\n## Section\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(root, "bundle.html")
+	stdout, code := captureRun(t, "render", root, "-o", out, "--json")
+	if code != 0 {
+		t.Fatalf("exit = %d, output = %s", code, stdout)
+	}
+	var payload struct {
+		OK     bool   `json:"ok"`
+		Kind   string `json:"kind"`
+		Output string `json:"output"`
+		Docs   int    `json:"docs"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &payload); err != nil {
+		t.Fatalf("invalid JSON: %v\n%s", err, stdout)
+	}
+	if !payload.OK || payload.Kind != "bundle" || payload.Docs != 2 {
+		t.Fatalf("unexpected payload: %+v", payload)
+	}
+	if payload.Output != out {
+		t.Fatalf("output = %q, want %q", payload.Output, out)
+	}
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	html := string(data)
+	for _, want := range []string{`class="doc-section"`, `href="#doc-1"`, `aria-label="文档导航"`} {
+		if !strings.Contains(html, want) {
+			t.Errorf("bundle missing %q", want)
+		}
+	}
+}
+
+func TestDefaultBundleOutput(t *testing.T) {
+	if got := defaultBundleOutput("docs/"); got != "docs.html" {
+		t.Fatalf("output = %q", got)
 	}
 }

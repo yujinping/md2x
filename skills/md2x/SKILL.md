@@ -29,8 +29,10 @@ go install ./cmd/md2x
 | 预览一个文件夹 | `md2x preview <dir> --json --no-open` |
 | 生成最终 HTML 文件 | `md2x render <file> --json` |
 | 指定输出路径 | `md2x render <file> -o <out.html> --json` |
+| 整个文件夹合并成单个 HTML | `md2x render <dir> -o <out.html> --json` |
 | 深色主题 | 追加 `--theme dark` |
-| 换模板 | 追加 `--template docs` 或 `--template paper` |
+| 图表策略 | 追加 `--diagram auto\|d2\|svg\|mermaid` |
+| 换模板 | 追加 `--template docs`、`--template catalog` 或 `--template paper` |
 | 看内置模板 | `md2x templates --json` |
 | 安装本 skill | `md2x skill install` |
 
@@ -41,6 +43,8 @@ go install ./cmd/md2x
 - 不要在预览后重复 `render`；预览输出本身就是可交付的 HTML。
 - 输入是文件夹时，md2x 会递归渲染 `.md`、`.markdown`、`.dbml`，跳过 `.git`、`node_modules`、`dist`、`build` 等目录；根部有 `README.md` 时它就是首页，内容同时写成 `index.html`，否则 `index.html` 是文件索引页。
 - 单文件输出形如 `a.md.html`、`schema.dbml.html`；文件夹内所有页面用同样的后缀，`.md` / `.dbml` 相对链接会被自动改写，点击可跳转。
+- 用户说「发给别人只要一个文件」「把整个目录合成一个 HTML」时，用 `md2x render <dir> -o <out.html>` 聚合：目录、章节锚点、跨文档链接、DBML 数据字典、图片与 Mermaid 都在这一个文件里，默认输出 `<dir>.html`。
+- 图表默认 `--diagram auto`：flowchart/graph 在 PATH 有 `d2` 时自动转 D2 渲染；其余 Mermaid 用本机 Chrome 烘成静态 SVG；工具缺失或渲染失败自动回退 Mermaid 运行时。`--diagram mermaid` 可强制保留运行时，`svg` 强制烘焙（不转 D2）。
 
 ## JSON 契约
 
@@ -63,6 +67,12 @@ go install ./cmd/md2x
 
 DBML 结果用 `kind:"dbml"`、`tables`、`refs` 代替 `headings`/`has_mermaid`。
 
+文件夹聚合用 `kind:"bundle"` 和 `docs` 篇数：
+
+```json
+{"ok":true,"command":"render","input":"/abs/docs","output":"/abs/docs.html","kind":"bundle","title":"docs","bytes":1234567,"docs":10,"headings":366,"has_mermaid":true,"warnings":[]}
+```
+
 ### 错误
 
 ```json
@@ -82,9 +92,10 @@ DBML 结果用 `kind:"dbml"`、`tables`、`refs` 代替 `headings`/`has_mermaid`
 
 - 支持：Markdown（GFM、表格、任务列表、脚注、本地图片内联、Mermaid 客户端渲染；`docs` 模板带代码高亮）、DBML（表/字段/索引/Ref/Enum/TableGroup，交互式关系图 + 数据字典）。
 - 不支持：Word/PDF 转换。需要 PDF 时让用户在浏览器里「打印 → 另存为 PDF」。
-- 模板：`sample`（默认，阅读版式）、`docs`（侧边栏文档）、`paper`（论文/打印）。
-- Mermaid 运行时按需内联，离线可用；只有文档包含 Mermaid 时才会增加约 3.5 MB。
-- 输出是自包含 HTML：CSS、高亮、Mermaid、图片都在文件里，可直接发给别人。
+- 模板：`sample`（默认，阅读版式）、`docs`（侧边栏文档）、`catalog`（目录抽屉：目录文件 / 章节目录，可收起）、`paper`（论文/打印）。
+- 本机默认值可写在 `~/.config/md2x/config.toml`（`template = "catalog"`、`theme = "dark"`），不传对应参数时生效；命令行参数优先。
+- Mermaid 图表默认在构建期烘成静态 SVG（浅/深两套），离线可用；没有工具时才回退运行时（约 3.5 MB）。flowchart 有 `d2` CLI 时优先转 D2。
+- 输出是自包含 HTML：CSS、高亮、Mermaid、图片都在文件里，可直接发给别人；文件夹聚合后也只有一个 HTML，不需要携带其他页面。
 
 ## 排错
 
@@ -93,3 +104,4 @@ DBML 结果用 `kind:"dbml"`、`tables`、`refs` 代替 `headings`/`has_mermaid`
 - 文件夹没有页面：确认扩展名是 `.md`、`.markdown` 或 `.dbml`，且不在被跳过的目录里。
 - 改了文件页面没变：重新执行预览命令，然后刷新浏览器标签页；缓存路径对同一输入是固定的。
 - DBML 解析警告：把 `warnings` 里的行号贴给用户，常见原因是 `Ref` 指向不存在的表/字段。
+- 图表没有变成静态 SVG：确认 Chrome 可用（`MD2X_CHROME` 可指定），flowchart 想走 D2 还需 `d2`（`brew install d2`）；缓存位于 `~/Library/Caches/md2x/diagrams`，可删掉后重试。

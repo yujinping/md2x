@@ -32,10 +32,93 @@ var (
 	leadingH1RE   = regexp.MustCompile(`(?s)\A\s*<h1[^>]*>(.*?)</h1>`)
 )
 
+// bodyResult is the document body before it is placed into a template. The
+// folder aggregator uses it directly; single-file rendering wraps it next.
+type bodyResult struct {
+	HTML            string
+	Title           string
+	HasMermaid      bool
+	HasBakedDiagram bool
+	Warnings        []string
+	LeadingText     string
+	LeadingEnd      int
+	Source          string
+}
+
 // Markdown renders Markdown bytes into a complete, self-contained HTML file.
 // name is used for the title fallback and, when BaseDir is empty, to resolve
 // relative assets.
 func Markdown(src []byte, name string, opts Options) (*Result, error) {
+	doc, err := convertBody(src, name, opts)
+	if err != nil {
+		return nil, err
+	}
+	out := doc.HTML
+	title := doc.Title
+	hasMermaid := doc.HasMermaid
+	warnings := doc.Warnings
+
+	tpl, err := LoadTemplate(opts.Template)
+	if err != nil {
+		return nil, err
+	}
+	// The built-in templates print {{TITLE}} above the body. Drop a leading H1
+	// that merely repeats it, otherwise the page shows the same title twice.
+	if doc.LeadingEnd > 0 && strings.Contains(tpl.HTML, "{{TITLE}}") && sameHeading(doc.LeadingText, title) {
+		out = strings.TrimLeft(out[doc.LeadingEnd:], "\r\n\t ")
+	}
+	if doc.HasBakedDiagram {
+		out = diagramCSS + out
+	}
+
+	out, toc, headings := buildTOC(out)
+
+	docPath := opts.SourcePath
+	if docPath == "" && name != "" && name != "-" {
+		docPath = filepath.Base(name)
+	}
+
+	to := TemplateOptions{
+		Title:      title,
+		DocPath:    docPath,
+		Theme:      opts.Theme,
+		FullWidth:  opts.FullWidth,
+		Vars:       opts.Vars,
+		TOC:        toc,
+		DocTree:    opts.DocTree,
+		HasMermaid: hasMermaid,
+	}
+	if hasMermaid {
+		js, elk, err := mermaidJS(doc.Source)
+		if err != nil {
+			warnings = append(warnings, "mermaid runtime unavailable: "+err.Error())
+			// Leave the original fenced block visible rather than a blank div.
+			out = mermaidDivRE.ReplaceAllString(out, `<pre><code class="language-mermaid">$1</code></pre>`)
+			to.HasMermaid = false
+		} else {
+			to.MermaidJS = js
+			to.MermaidELK = elk
+		}
+	}
+
+	full, err := FillTemplate(tpl, out, to)
+	if err != nil {
+		return nil, err
+	}
+	return &Result{
+		HTML:        []byte(full),
+		Title:       title,
+		Kind:        "markdown",
+		Warnings:    warnings,
+		HasMermaid:  hasMermaid,
+		Headings:    headings,
+		UsesDocTree: strings.Contains(tpl.HTML, "{{DOC_TREE}}"),
+	}, nil
+}
+
+// convertBody turns Markdown bytes into an HTML body plus the metadata both the
+// single-file renderer and the folder aggregator need.
+func convertBody(src []byte, name string, opts Options) (*bodyResult, error) {
 	src = bytes.TrimPrefix(src, []byte("\xef\xbb\xbf"))
 
 	front, body := splitFrontMatter(src)
@@ -76,11 +159,8 @@ func Markdown(src []byte, name string, opts Options) (*Result, error) {
 		out = rewriteMarkdownLinks(out)
 	}
 
-	hasMermaid := false
-	if loc := mermaidRE.FindStringSubmatchIndex(out); loc != nil {
-		hasMermaid = true
-		out = mermaidRE.ReplaceAllString(out, `<div class="mermaid">$1</div>`)
-	}
+	out, hasMermaid, baked, diagramWarnings := bakeDiagrams(out, opts)
+	warnings = append(warnings, diagramWarnings...)
 
 	leadingText, leadingEnd := leadingH1(out)
 	if title == "" && leadingText != "" {
@@ -90,50 +170,15 @@ func Markdown(src []byte, name string, opts Options) (*Result, error) {
 		title = titleFromName(name)
 	}
 
-	tpl, err := LoadTemplate(opts.Template)
-	if err != nil {
-		return nil, err
-	}
-	// The built-in templates print {{TITLE}} above the body. Drop a leading H1
-	// that merely repeats it, otherwise the page shows the same title twice.
-	if leadingEnd > 0 && strings.Contains(tpl.HTML, "{{TITLE}}") && sameHeading(leadingText, title) {
-		out = strings.TrimLeft(out[leadingEnd:], "\r\n\t ")
-	}
-
-	out, toc, headings := buildTOC(out)
-
-	to := TemplateOptions{
-		Title:      title,
-		Theme:      opts.Theme,
-		FullWidth:  opts.FullWidth,
-		Vars:       opts.Vars,
-		TOC:        toc,
-		HasMermaid: hasMermaid,
-	}
-	if hasMermaid {
-		js, elk, err := mermaidJS(string(body))
-		if err != nil {
-			warnings = append(warnings, "mermaid runtime unavailable: "+err.Error())
-			// Leave the original fenced block visible rather than a blank div.
-			out = mermaidDivRE.ReplaceAllString(out, `<pre><code class="language-mermaid">$1</code></pre>`)
-			to.HasMermaid = false
-		} else {
-			to.MermaidJS = js
-			to.MermaidELK = elk
-		}
-	}
-
-	full, err := FillTemplate(tpl, out, to)
-	if err != nil {
-		return nil, err
-	}
-	return &Result{
-		HTML:       []byte(full),
-		Title:      title,
-		Kind:       "markdown",
-		Warnings:   warnings,
-		HasMermaid: hasMermaid,
-		Headings:   headings,
+	return &bodyResult{
+		HTML:            out,
+		Title:           title,
+		HasMermaid:      hasMermaid,
+		HasBakedDiagram: baked,
+		Warnings:        warnings,
+		LeadingText:     leadingText,
+		LeadingEnd:      leadingEnd,
+		Source:          string(body),
 	}, nil
 }
 

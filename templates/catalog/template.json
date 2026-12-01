@@ -1,0 +1,30 @@
+{
+  "name": "目录册",
+  "description": "自带模版：左侧 25% 抽屉，目录文件与章节目录互斥切换，右侧正文；适合成组的技术文档",
+  "version": "1.0.0",
+  "author": "md2x",
+  "preview": "preview.svg",
+  "vars": {
+    "accent": {
+      "label": "主色",
+      "default": "#2e4a3c",
+      "type": "color",
+      "hint": "当前标签页、当前文件与当前章节的强调色"
+    },
+    "rail_width": {
+      "label": "侧栏宽度",
+      "default": "25vw",
+      "hint": "带单位，如 25vw / 300px；实际宽度限制在 260–460px"
+    },
+    "doc_font_size": {
+      "label": "正文字号",
+      "default": "16px",
+      "hint": "带单位，如 16px / 17px"
+    },
+    "content_max_width": {
+      "label": "正文宽度",
+      "default": "760px",
+      "hint": "正文最大宽度；全宽模式自动放开"
+    }
+  }
+}

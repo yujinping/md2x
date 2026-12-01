@@ -76,3 +76,30 @@ func TestRenderEmpty(t *testing.T) {
 		t.Fatal("empty state missing")
 	}
 }
+
+func TestMarkdownDataDictionary(t *testing.T) {
+	src := `Project demo {
+  database_type: "PostgreSQL"
+}
+Table users {
+  id integer [pk]
+  name varchar [note: "用户名"]
+}
+Table posts {
+  id integer [pk]
+  user_id integer [ref: > users.id]
+}`
+	schema, err := Parse([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	md := schema.Markdown("Demo")
+	for _, want := range []string{
+		"# Demo", "**数据库** PostgreSQL", "### users", "### posts",
+		"| `id` | integer | 主键 |", "用户名", "`users.id`",
+	} {
+		if !strings.Contains(md, want) {
+			t.Errorf("markdown missing %q", want)
+		}
+	}
+}

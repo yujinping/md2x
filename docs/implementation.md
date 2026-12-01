@@ -8,7 +8,7 @@
 
 三件事：
 
-1. **HTML-only core**：Markdown、DBML 都能渲染成自包含单文件 HTML；CSS、图片、按需的 Mermaid 运行时都内联，`docs` 模板还内联 highlight.js。
+1. **HTML-only core**：Markdown、DBML 都能渲染成自包含单文件 HTML；CSS、图片、按需的 Mermaid 运行时都内联，`docs`/`catalog` 模板还内联 highlight.js。
 2. **`preview`**：一条命令把单个文件或整个文件夹渲染到固定缓存目录，并打开系统浏览器；支持 `--json` 与 `--no-open`，不启动 HTTP 服务。
 3. **md2x skill**：`skills/md2x/SKILL.md`，让 AI 客户端把「预览这个文件/文件夹」翻译成 CLI 调用；可用 `md2x skill install` 安装。
 
@@ -22,10 +22,17 @@ cmd/md2x/main.go                CLI：render / preview / templates / skill / ver
 internal/render/
   file.go                      按扩展名分发 Markdown / DBML
   markdown.go                  goldmark + GFM + CJK 强调 + 图片内联 + Mermaid
+  aggregate.go                 文件夹 → 单文件 HTML 聚合、跨文档锚点与链接改写
+  diagram.go                   图表烘焙：D2/Chrome、双主题、缓存与回退
+  mermaid_d2.go                Mermaid flowchart/graph 子集 → D2
   template.go                  内置/外部模板加载、变量、占位符填充
+  nav.go                       目录文件列表 HTML（DOC_TREE 注入）
   toc.go                       标题 id 与扁平目录
   types.go                     Options / Result
+internal/config/
+  config.go                    ~/.config/md2x/config.toml（template / theme / diagram 默认值）
 internal/dbml/
+  markdown.go                  DBML → 数据字典式 Markdown（聚合用）
   model.go                     Schema / Table / Column / Ref / Enum / Group
   parser.go                    DBML 解析器
   layout.go                    分层布局、正交连线路由
@@ -74,6 +81,34 @@ md2x preview docs/ --json --no-open
 {"ok":true,"command":"preview","kind":"folder","input":"/abs/docs","root":"/abs/cache/docs-hash","output":"/abs/cache/docs-hash/index.html","opened":false,"pages":[{"input":"/abs/docs/a.md","output":"/abs/cache/docs-hash/a.md.html","rel":"a.md","title":"A","kind":"markdown","bytes":12345}],"warnings":[]}
 ```
 
+### 文件夹聚合（render <dir>）
+
+`md2x render <dir> -o <out.html>` 把目录树里的 `.md`、`.markdown`、`.dbml` 合并成单个自包含 HTML：
+
+- 采集顺序：根部 `README.md` 置顶，其后同层文件按名称排序，再深度优先进入子目录；跳过 `.git`、`node_modules`、`build` 等目录。
+- 每篇文档包成 `<section class="doc-section" id="doc-N">`，标题、路径做成 section banner；正文标题 id 加 `doc-N-` 前缀避免同名冲突。
+- 文档间链接（`a.md#anchor`、`../README.md`、纯 `#anchor`）改写为页内锚点：`#doc-N` 或 `#doc-N-<heading-id>`；外链、绝对路径保持原样。
+- DBML 先转成数据字典式 Markdown（表/字段/枚举/关系表格），再走同一条 Markdown 渲染链路，因此和普通文档共享排版、目录与锚点。
+- 图片内联、Mermaid 运行时只注入一次；`--full-width`、`--theme`、`--var` 与单文件一致。
+- 默认模板为 `catalog`；未设置模板时聚合也会选它，保证有「目录文件 / 章节目录」侧栏。
+- JSON 用 `kind:"bundle"`，附带 `docs` 篇数。
+
+### 默认值（config.toml）
+
+`render` / `preview` 在未显式传 `--template` / `--theme` / `--diagram` 时读取：
+
+1. `$MD2X_CONFIG`
+2. `$XDG_CONFIG_HOME/md2x/config.toml`
+3. `~/.config/md2x/config.toml`
+4. `os.UserConfigDir()/md2x/config.toml`（macOS 为 `~/Library/Application Support`）
+
+```toml
+template = "catalog"
+theme = "light"
+```
+
+只解析顶层 `key = "value"`（支持注释、单双引号、裸值），只认 `template` / `theme` / `diagram`，未知键忽略。命令行参数优先于配置；配置里的非法 theme/diagram 会在启动时报错。实现见 `internal/config/config.go`。
+
 ### templates / version / skill
 
 ```bash
@@ -98,9 +133,19 @@ md2x skill install --dir DIR
 - 标题优先级：`--title` > front matter > 开头 H1 > 文件名。内置模板有 `{{TITLE}}` 时，会删掉与标题重复的开头 H1，避免页面出现两个标题，TOC 也不再包含它。
 - 本地图片按扩展名读取并转成 `data:<mime>;base64`，单张上限 25MB；缺失图片产生 warning。这样 HTML 可以单独发给别人。
 - 只有检测到 ` ```mermaid ` 代码块时才内联 gzip 解压后的 Mermaid 运行时；普通文档不会平白多 3.5MB。Mermaid 在浏览器里渲染，不依赖 Chrome/CDP。
-- 代码高亮由模板决定：`docs` 模板自带 highlight.js + atom-one-dark；`sample`/`paper` 不注入高亮脚本，代码块保持等宽排版。
+- 代码高亮由模板决定：`docs`、`catalog` 模板自带 highlight.js + atom-one-dark；`sample`/`paper` 不注入高亮脚本，代码块保持等宽排版。
 - 模板里的 `{{TOC}}`、`{{TITLE}}` 等占位符会被替换；模板注释中提及占位符的整段注释会被删除，避免把目录注入 CSS 注释。
-- 全宽模式通过 `--full-width` 注入覆盖 CSS，隐藏 `docs` 模板的侧边栏并放开阅读宽度。
+- 全宽模式通过 `--full-width` 注入覆盖 CSS，隐藏 `docs`/`catalog` 模板的侧边栏并放开阅读宽度。
+- `catalog` 模板的 `{{DOC_TREE}}` 由 preview 在全部页面渲染完后注入：按目录分组、当前页标 `aria-current`，路径相对于当前输出页计算，folder 首页打开的 `index.html` 与 `README.md.html` 同目录。`{{DOC_PATH}}` 是正文顶部的相对路径；单文件 render 时文件列表为空，模板自动切到章节目录。
+
+### 图表（Mermaid / D2）
+
+- `--diagram auto`（默认）：Mermaid `flowchart`/`graph` 先尝试转 D2；其余 Mermaid 在构建期用 headless Chrome 渲染成浅色/深色两套 SVG，并内嵌到 HTML。无需运行时 Mermaid。
+- 转 D2 只覆盖 flowchart/graph 子集（节点、常见形状、subgraph、带标签/虚线/加粗边、方向）；遇到 `&`、非 flowchart 类型等直接返回不支持，回退 Mermaid。
+- D2 渲染调用 `d2 --theme=0/200 --layout=elk`（ELK 不支持时自动退回默认 dagre），Chrome 渲染加载内嵌 Mermaid + ELK bundle，主题变量对齐 `catalog` 的纸/墨/松绿配色。
+- 工具缺失、单图失败、超时都按图回退到 `<div class="mermaid">` 运行时；`--diagram mermaid` 完全跳过烘焙，`svg` 跳过 D2，`d2` 对缺失 CLI 给出 warning。
+- 烘焙结果按“工具 + 主题 + 源码”哈希缓存在 `~/Library/Caches/md2x/diagrams`（可用 `MD2X_CACHE_DIR` 改根目录），第二次导出同一批图接近零成本。
+- Chrome 可用 `MD2X_CHROME` 指定；D2 可用 `MD2X_D2` 指定。CI/无 Chrome 环境自动回落，不阻断测试。
 
 ### DBML
 
@@ -141,10 +186,11 @@ CI：
 
 测试覆盖：
 
-- `internal/render`：Markdown 基线（标题、Mermaid、图片内联、TOC、无残留占位符）、链接改写、三套内置模板、缺 `{{BODY}}` 的模板报错。
+- `internal/render`：Markdown 基线（标题、Mermaid、图片内联、TOC、无残留占位符）、链接改写、四套内置模板、文件夹聚合（顺序/跨文档锚点/DBML）、Mermaid→D2 转换与图表回退、缺 `{{BODY}}` 的模板报错。
 - `internal/dbml`：基线 3 表/3 Ref 解析、渲染包含 SVG/字典/marker、空 schema。
 - `internal/preview`：文件夹递归、`.git` 跳过、`.md`/`.dbml` 链接改写、README 作为 index、无 README 时的静态索引、单文件稳定缓存路径、无支持文件报错。
-- `cmd/md2x`：位置参数前后混排、类型识别、默认输出、`render --json` 成功/失败契约。
+- `cmd/md2x`：位置参数前后混排、类型识别、默认输出、`render --json` 成功/失败契约、config 默认值与命令行覆盖。
+- `internal/config`：TOML 子集解析（引号/注释/裸值/非法行）、`MD2X_CONFIG` 与 XDG 路径加载。
 
 基线验证：
 
@@ -155,7 +201,7 @@ CI：
 
 1. **Mermaid 体积**：客户端方案让含图文档从 323KB 变成约 3.6MB。后续可选：构建时用 headless Chrome 烘焙 SVG，或按需 CDN/外链运行时；当前优先离线与零 Chrome 依赖。
 2. **DBML 布局**：v1 是确定性分层布局；大 schema 的美观度不如 dagre/ELK。可按需引入布局库或增加手工坐标。
-3. **字体/模板保真**：Markdown 的排版依赖模板与系统字体；与归档的 Rust 输出做像素级对比尚未自动化。`sample`/`paper` 也没有 highlight.js，需要语法着色时用 `docs` 模板。
+3. **字体/模板保真**：Markdown 的排版依赖模板与系统字体；与归档的 Rust 输出做像素级对比尚未自动化。`sample`/`paper` 也没有 highlight.js，需要语法着色时用 `docs` / `catalog` 模板。
 4. **MCP**：本版未实现；CLI + skill 已覆盖 AI 调用面，后续可按官方 Go SDK 加薄适配。
 5. **文件夹资源**：图片已内联；PDF/附件等非图片相对链接尚未复制到缓存目录。
 6. **发布**：当前版本 `1.7.2`；跨平台二进制由 Go CI 构建，tag 时自动生成 `SHA256SUMS.txt` 并按 `.github/release-notes/<tag>.md` 创建 GitHub Release；Homebrew/npm 分发、`md2x skill install` 的默认目录约定待定。
@@ -166,6 +212,8 @@ CI：
 - [x] `md2x render a.md --json` 输出合法 JSON，HTML 可离线打开，标题不重复，Mermaid 可渲染。
 - [x] `md2x render schema.dbml --json` 输出关系图 + 数据字典，3 表/3 Ref 正确。
 - [x] `md2x preview <dir> --json --no-open` 生成稳定 `index.html`，首页为根部 `README.md` 的渲染结果，页面可跳转，`.md` / `.dbml` 链接被改写。
+- [x] `md2x render <dir> -o bundle.html --json` 输出 `kind:"bundle"`，单文件含目录、章节锚点、跨文档链接与 DBML 数据字典，`docs` 数正确。
+- [x] Mermaid 图在构建期烘焙为浅/深双主题 SVG（Chrome），flowchart 在有 `d2` 时转 D2；工具缺失时回退运行时且不中断导出。
 - [x] `md2x preview <file> --no-open` 输出路径可直接给浏览器。
 - [x] `skills/md2x/SKILL.md` 含 frontmatter、命令决策表、JSON 契约、排错。
 - [x] Rust/Tauri 代码已移除；归档 tag `archive/rust-v1.6.0` 指向 1.6.0 的 main。

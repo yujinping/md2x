@@ -180,3 +180,82 @@ func snippet(s, needle string, n int) string {
 	}
 	return s[i:end]
 }
+
+func TestRunFolderCatalogNavigation(t *testing.T) {
+	t.Setenv("MD2X_CACHE_DIR", t.TempDir())
+	root := t.TempDir()
+	writeTestFile(t, filepath.Join(root, "README.md"), "# Home\n\n## Start\n")
+	writeTestFile(t, filepath.Join(root, "guide.md"), "# Guide\n")
+	writeTestFile(t, filepath.Join(root, "sub", "deep.md"), "# Deep\n")
+
+	res, err := Run(root, Options{Template: "catalog"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages := map[string]Page{}
+	for _, p := range res.Pages {
+		pages[p.Rel] = p
+	}
+	read := func(rel string) string {
+		t.Helper()
+		p, ok := pages[rel]
+		if !ok {
+			t.Fatalf("%s was not rendered", rel)
+		}
+		data, err := os.ReadFile(p.Output)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+
+	home := read("README.md")
+	for _, want := range []string{
+		`href="guide.md.html"`,
+		`href="sub/deep.md.html"`,
+		`aria-current="page" href="README.md.html"`,
+	} {
+		if !strings.Contains(home, want) {
+			t.Errorf("README navigation missing %q", want)
+		}
+	}
+	indexHTML, err := os.ReadFile(res.Output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(indexHTML), `href="guide.md.html"`) {
+		t.Error("homepage copy lost the injected file navigation")
+	}
+	if strings.Contains(home, "<!--md2x:doc-tree-->") {
+		t.Error("doc-tree marker was not replaced")
+	}
+	deep := read("sub/deep.md")
+	if !strings.Contains(deep, `href="../README.md.html"`) {
+		t.Errorf("nested page cannot link back to the folder root")
+	}
+	if !strings.Contains(deep, `aria-current="page" href="deep.md.html"`) {
+		t.Errorf("current nested page is not marked")
+	}
+}
+
+func TestRunSingleFileCatalogHasNoFileNavigation(t *testing.T) {
+	t.Setenv("MD2X_CACHE_DIR", t.TempDir())
+	root := t.TempDir()
+	file := filepath.Join(root, "solo.md")
+	writeTestFile(t, file, "# Solo\n\n## One\n")
+
+	res, err := Run(file, Options{Template: "catalog"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(res.Output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "<!--md2x:doc-tree-->") {
+		t.Error("single-file preview left the doc-tree marker behind")
+	}
+	if strings.Contains(string(data), `class="doc-link`) {
+		t.Error("single-file preview should not render a file list")
+	}
+}
