@@ -300,3 +300,42 @@ func TestRunSingleFileCatalogHasNoFileNavigation(t *testing.T) {
 		t.Error("single-file preview should not render a file list")
 	}
 }
+
+func TestRunFolderExclude(t *testing.T) {
+	t.Setenv("MD2X_CACHE_DIR", t.TempDir())
+	root := t.TempDir()
+	writeTestFile(t, filepath.Join(root, "README.md"), "# Home\n")
+	writeTestFile(t, filepath.Join(root, "a.md"), "# Alpha\n")
+	writeTestFile(t, filepath.Join(root, "drafts", "wip.md"), "# Draft\n")
+	writeTestFile(t, filepath.Join(root, "sub", "b.md"), "# Beta\n")
+
+	res, err := Run(root, Options{Bundle: true, Exclude: []string{"drafts/"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Kind != "bundle" || res.Docs != 3 {
+		t.Fatalf("bundle kind/docs = %q/%d, want bundle/3", res.Kind, res.Docs)
+	}
+	data, err := os.ReadFile(res.Output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "Draft") {
+		t.Fatal("excluded drafts leaked into the bundle")
+	}
+
+	res, err = Run(root, Options{Exclude: []string{"drafts", "sub"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Kind != "folder" {
+		t.Fatalf("kind = %q, want folder", res.Kind)
+	}
+	rels := []string{}
+	for _, p := range res.Pages {
+		rels = append(rels, p.Rel)
+	}
+	if len(rels) != 2 || rels[0] != "README.md" || rels[1] != "a.md" {
+		t.Fatalf("pages = %v, want [README.md a.md]", rels)
+	}
+}

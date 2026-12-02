@@ -68,6 +68,25 @@ func run(args []string) int {
 }
 
 // kvFlag collects repeatable --var key=value pairs.
+// stringList collects repeatable flags such as --exclude.
+type stringList []string
+
+func (l *stringList) String() string {
+	if l == nil {
+		return ""
+	}
+	return strings.Join(*l, ",")
+}
+
+func (l *stringList) Set(s string) error {
+	value := strings.TrimSpace(s)
+	if value == "" {
+		return errors.New("expected a path or glob")
+	}
+	*l = append(*l, value)
+	return nil
+}
+
 type kvFlag map[string]string
 
 func (k *kvFlag) String() string {
@@ -298,6 +317,7 @@ func cmdRender(args []string) int {
 		jsonMode  bool
 		sourceTyp string
 		vars      kvFlag
+		excludes  stringList
 	)
 	fs.StringVar(&output, "o", "", "output HTML path, or - for stdout")
 	fs.StringVar(&output, "output", "", "output HTML path, or - for stdout")
@@ -309,6 +329,7 @@ func cmdRender(args []string) int {
 	fs.BoolVar(&jsonMode, "json", false, "print one JSON object")
 	fs.StringVar(&sourceTyp, "type", "auto", "auto, markdown or dbml")
 	fs.Var(&vars, "var", "template CSS variable override, key=value (repeatable)")
+	fs.Var(&excludes, "exclude", "skip a file or directory when rendering a folder (repeatable)")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, `Usage: md2x render <file|dir> [flags]
 
@@ -324,6 +345,8 @@ Flags:
       --full-width      remove the reading-width cap
       --type <kind>     auto (default), markdown, dbml
       --var key=value   template CSS variable override (repeatable)
+      --exclude <path>  skip a file/folder (or glob) when rendering a folder;
+                        repeatable, relative to the input folder ("drafts/", "*.dbml")
       --json            print one JSON object
 
 Default output is the input path with a .html extension.
@@ -350,7 +373,7 @@ Defaults for --template/--theme come from ~/.config/md2x/config.toml; flags win.
 	input := positional[0]
 	if input != "-" {
 		if info, statErr := os.Stat(input); statErr == nil && info.IsDir() {
-			return cmdAggregate(input, output, template, theme, diagram, title, fullWidth, jsonMode, vars)
+			return cmdAggregate(input, output, template, theme, diagram, title, fullWidth, jsonMode, vars, excludes)
 		}
 	}
 	kind, err := detectKind(input, sourceTyp)
@@ -461,6 +484,7 @@ func cmdPreview(args []string) int {
 		bundle    bool
 		noBundle  bool
 		vars      kvFlag
+		excludes  stringList
 	)
 	fs.StringVar(&theme, "theme", "auto", "auto, light or dark")
 	fs.StringVar(&template, "template", "", "template id or path (default: config or sample)")
@@ -472,6 +496,7 @@ func cmdPreview(args []string) int {
 	fs.BoolVar(&bundle, "bundle", true, "merge a folder into one HTML page (default: config or true)")
 	fs.BoolVar(&noBundle, "no-bundle", false, "render one HTML page per file instead of one bundle")
 	fs.Var(&vars, "var", "template CSS variable override, key=value (repeatable)")
+	fs.Var(&excludes, "exclude", "skip a file or directory when rendering a folder (repeatable)")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, `Usage: md2x preview <file|dir> [flags]
 
@@ -486,6 +511,8 @@ Flags:
       --title <text>    override the folder homepage / page title
       --full-width      remove the reading-width cap
       --var key=value   template CSS variable override (repeatable)
+      --exclude <path>  skip a file/folder (or glob); repeatable, relative to
+                        the input folder ("drafts/", "*.dbml")
       --no-bundle       one page per document instead of one bundled page
       --no-open         render only; print the output path
       --json            print one JSON object (paths, pages, warnings)
@@ -527,6 +554,7 @@ Defaults for --template/--theme come from ~/.config/md2x/config.toml; flags win.
 		Title:     title,
 		Diagram:   diagram,
 		Bundle:    bundle,
+		Exclude:   excludes,
 	})
 	if err != nil {
 		return fail("preview", jsonMode, err)
@@ -559,7 +587,7 @@ Defaults for --template/--theme come from ~/.config/md2x/config.toml; flags win.
 
 // cmdAggregate merges a folder into one self-contained HTML file. It reuses the
 // render command's flags so "md2x render docs/ -o docs.html" is the obvious entry.
-func cmdAggregate(input, output, template, theme, diagram, title string, fullWidth, jsonMode bool, vars kvFlag) int {
+func cmdAggregate(input, output, template, theme, diagram, title string, fullWidth, jsonMode bool, vars kvFlag, excludes stringList) int {
 	if output == "" {
 		output = defaultBundleOutput(input)
 	}
@@ -573,6 +601,7 @@ func cmdAggregate(input, output, template, theme, diagram, title string, fullWid
 		FullWidth: fullWidth,
 		Title:     title,
 		Diagram:   diagram,
+		Exclude:   excludes,
 	})
 	if err != nil {
 		return fail("render", jsonMode, err)

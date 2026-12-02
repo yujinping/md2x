@@ -35,6 +35,9 @@ type Options struct {
 	// Bundle renders a whole directory as one aggregated HTML page instead of
 	// one page per document. Directories only; a single file ignores it.
 	Bundle bool
+	// Exclude leaves matching paths and directories out of the render. It
+	// applies to both bundled and per-page folder previews.
+	Exclude []string
 }
 
 // Page is one rendered source file.
@@ -105,6 +108,7 @@ func Run(path string, opts Options) (*Result, error) {
 		return nil, err
 	}
 
+	opts.Exclude = render.NormalizeExcludes(opts.Exclude)
 	res := &Result{Input: abs, Root: target, Warnings: []string{}}
 	if !info.IsDir() {
 		res.Kind = "file"
@@ -120,6 +124,7 @@ func Run(path string, opts Options) (*Result, error) {
 		res.Output = page.Output
 	} else if opts.Bundle {
 		bundle, err := render.Aggregate(abs, render.AggregateOptions{
+			Exclude:   opts.Exclude,
 			Template:  opts.Template,
 			Theme:     opts.Theme,
 			Vars:      opts.Vars,
@@ -298,10 +303,22 @@ func renderFolder(root, target string, opts Options) ([]Page, []string, error) {
 			return nil
 		}
 		name := d.Name()
+		rel, relErr := filepath.Rel(root, path)
+		if relErr != nil {
+			warnings = append(warnings, path+": "+relErr.Error())
+			return nil
+		}
+		slashRel := filepath.ToSlash(rel)
 		if d.IsDir() {
 			if skipDirs[strings.ToLower(name)] || strings.HasPrefix(name, ".") {
 				return fs.SkipDir
 			}
+			if render.Excluded(slashRel, opts.Exclude) {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if render.Excluded(slashRel, opts.Exclude) {
 			return nil
 		}
 		ext := strings.ToLower(filepath.Ext(name))
@@ -322,11 +339,6 @@ func renderFolder(root, target string, opts Options) ([]Page, []string, error) {
 		}
 		if info.Size() > maxBytes {
 			warnings = append(warnings, fmt.Sprintf("%s: skipped (%d MB > %d MB)", path, info.Size()>>20, maxBytes>>20))
-			return nil
-		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			warnings = append(warnings, path+": "+err.Error())
 			return nil
 		}
 		pageOpts := opts

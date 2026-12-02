@@ -118,3 +118,35 @@ func TestAggregateNumberedOrderAfterReadme(t *testing.T) {
 		t.Fatal("section ids missing")
 	}
 }
+
+func TestAggregateExclude(t *testing.T) {
+	root := t.TempDir()
+	writeAggregateFile(t, filepath.Join(root, "README.md"), "# 首页\n")
+	writeAggregateFile(t, filepath.Join(root, "a.md"), "# A\n")
+	writeAggregateFile(t, filepath.Join(root, "CHANGELOG.md"), "# 变更\n")
+	writeAggregateFile(t, filepath.Join(root, "drafts", "wip.md"), "# 草稿\n")
+	writeAggregateFile(t, filepath.Join(root, "sub", "b.md"), "# B\n")
+	writeAggregateFile(t, filepath.Join(root, "sub", "schema.dbml"), "Table users {\n  id integer [pk]\n}\n")
+
+	res, err := Aggregate(root, AggregateOptions{
+		Template: "catalog",
+		Exclude:  []string{"drafts/", "CHANGELOG.md", "*.dbml"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Docs != 3 {
+		t.Fatalf("docs = %d, want 3", res.Docs)
+	}
+	html := string(res.HTML)
+	for _, unwanted := range []string{"变更", "草稿", "schema.dbml"} {
+		if strings.Contains(html, unwanted) {
+			t.Errorf("excluded content %q leaked into the bundle", unwanted)
+		}
+	}
+	for _, want := range []string{"首页", "A", "B"} {
+		if !strings.Contains(html, want) {
+			t.Errorf("bundle missing %q", want)
+		}
+	}
+}

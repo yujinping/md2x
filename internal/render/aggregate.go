@@ -24,6 +24,9 @@ type AggregateOptions struct {
 	Diagram   string
 	MaxDocs   int
 	MaxBytes  int64
+	// Exclude lists root-relative paths or globs to leave out of the bundle.
+	// See Excluded for the matching rules.
+	Exclude []string
 }
 
 // AggregateResult is the in-memory bundle.
@@ -86,7 +89,8 @@ func Aggregate(root string, opts AggregateOptions) (*AggregateResult, error) {
 		maxBytes = defaultAggregateBytes
 	}
 
-	files, warnings := collectAggregateFiles(abs, maxDocs, maxBytes)
+	excludes := NormalizeExcludes(opts.Exclude)
+	files, warnings := collectAggregateFiles(abs, maxDocs, maxBytes, excludes)
 	if len(files) == 0 {
 		return nil, fmt.Errorf("no .md, .markdown or .dbml files under %s", abs)
 	}
@@ -203,7 +207,7 @@ type aggregateFile struct {
 	kind string
 }
 
-func collectAggregateFiles(root string, maxDocs int, maxBytes int64) ([]aggregateFile, []string) {
+func collectAggregateFiles(root string, maxDocs int, maxBytes int64, excludes []string) ([]aggregateFile, []string) {
 	var files []aggregateFile
 	var warnings []string
 
@@ -222,6 +226,9 @@ func collectAggregateFiles(root string, maxDocs int, maxBytes int64) ([]aggregat
 				if aggregateSkipDirs[strings.ToLower(name)] || strings.HasPrefix(name, ".") {
 					continue
 				}
+				if Excluded(strings.TrimPrefix(rel+"/"+name, "/"), excludes) {
+					continue
+				}
 				dirs = append(dirs, entry)
 				continue
 			}
@@ -230,6 +237,9 @@ func collectAggregateFiles(root string, maxDocs int, maxBytes int64) ([]aggregat
 			}
 			ext := strings.ToLower(filepath.Ext(name))
 			if ext != ".md" && ext != ".markdown" && ext != ".dbml" {
+				continue
+			}
+			if Excluded(strings.TrimPrefix(rel+"/"+name, "/"), excludes) {
 				continue
 			}
 			supported = append(supported, entry)

@@ -75,6 +75,7 @@ md2x preview docs/ --json --no-open
 - 首页：文件夹根部有 `README.md`（大小写不敏感）时，它的渲染结果同时写成 `index.html`，`README.md.html` 仍然保留；没有 README 时 `index.html` 是文件索引页。
 - 缓存路径对同一个输入是固定的，刷新浏览器标签页即可看到最新结果；每次运行会重建该目录，避免已删除文件残留。
 - 缓存优先用 `os.UserCacheDir()`（macOS 为 `~/Library/Caches/md2x/preview`），不可写时回退 `os.TempDir()`；可用 `MD2X_CACHE_DIR` 指定。
+- `--exclude` 对聚合和逐页两种模式都生效（共享 `render.Excluded`）。
 - 文件夹内页面命名为 `a.md.html`、`schema.dbml.html`，相对 `.md` / `.markdown` / `.dbml` 链接会被改写成对应的 `.html`。
 - 默认打开系统浏览器：macOS `open`、Linux `xdg-open`、Windows `rundll32 url.dll,FileProtocolHandler`。`--no-open` 只渲染并打印路径。
 
@@ -94,6 +95,7 @@ md2x preview docs/ --json --no-open
 - DBML 先转成数据字典式 Markdown（表/字段/枚举/关系表格），再走同一条 Markdown 渲染链路，因此和普通文档共享排版、目录与锚点。
 - 图片内联、Mermaid 运行时只注入一次；`--full-width`、`--theme`、`--var` 与单文件一致。
 - 默认模板为 `catalog`；未设置模板时聚合也会选它，保证有「目录文件 / 章节目录」侧栏。
+- `--exclude` 在采集阶段过滤：先 `NormalizeExcludes` 去空白、`./`、尾部 `/` 与重复项；命中相对路径、目录前缀（`drafts` 连同子树）或通配符（`sub/*.md`）即跳过；不含斜杠的模式按任意层级的文件名/目录名匹配（`CHANGELOG.md`、`*.dbml`）。实现见 `internal/render/exclude.go`。
 - JSON 用 `kind:"bundle"`，附带 `docs` 篇数。
 
 `preview <dir>` 默认复用这条聚合链路，只在缓存目录写一个 `index.html`；`--no-bundle` 或配置 `bundle = false` 时回到逐页渲染 + 文件索引（`kind:"folder"`）。
