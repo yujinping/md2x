@@ -236,46 +236,38 @@
   .about-dialog[open] { display: block; z-index: 120; }
   .about-dialog::backdrop { background: rgba(12, 16, 12, .42); }
   .about-card { padding: 24px 26px 20px; }
+  /* 整张卡片居中：图章在上，标题与版本行依次落下 */
   .about-head {
     display: flex;
-    align-items: flex-start;
-    gap: 14px;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
     margin-bottom: 16px;
   }
-  /* 目录册的图章：两叠文档卡，前一张压住后一张 */
+  /* 目录册的图章：三张卡叠成一叠，最前一张带标题条与两道横线。
+     不加外框，直接立在标题上方，像书页题头的印记 */
   .about-mark {
-    flex: none;
     display: grid;
     place-items: center;
-    width: 42px;
-    height: 42px;
-    border: 1px solid var(--line);
-    border-radius: 10px;
-    background: var(--wash);
+    margin-bottom: 10px;
+    color: var(--accent);
   }
   .about-mark svg {
-    width: 26px;
-    height: 26px;
+    width: 48px;
+    height: 48px;
     fill: none;
-    stroke: var(--accent);
-    stroke-width: 1.8;
+    stroke: currentColor;
+    stroke-width: 2;
     stroke-linecap: round;
     stroke-linejoin: round;
   }
-  /* 前一张卡用纸色盖住后一张的边 */
+  /* 每张卡用纸色盖住后一张的边，叠出前后层次 */
   .about-mark .about-mark-front { fill: var(--paper); }
-  .about-mark .about-mark-line { stroke-width: 1.5; }
-  .about-heading { min-width: 0; padding-top: 1px; }
-  .about-title {
-    margin: 0;
-    font-family: var(--font-display);
-    font-size: 20px;
-    font-weight: 600;
-    letter-spacing: -.01em;
-    line-height: 1.28;
-  }
+  /* 最前一张的标题条比正文线粗，避免读成通用的「复制」图标 */
+  .about-mark .about-mark-rule { stroke-width: 3.2; }
+  /* 标题留白给图章，版本行只作印记下方的一行款识 */
   .about-version {
-    margin: 4px 0 0;
+    margin: 0;
     color: var(--muted);
     font-family: var(--font-mono);
     font-size: 11.5px;
@@ -288,23 +280,34 @@
     color: var(--muted);
     font-size: 13.5px;
     line-height: 1.72;
+    text-align: center;
+    /* 居中后两行长度尽量均匀，避免第二行孤零零一截 */
+    text-wrap: balance;
   }
-  /* GitHub 仓库：整行可点，路径沿用目录册的等宽索书号 */
+  /* 文案里的 `/mdx`：跟仓库路径同一套等宽字体，颜色提一档便于扫读 */
+  .about-desc code {
+    padding: 1px 4px;
+    border-radius: 4px;
+    background: var(--code-bg);
+    color: var(--ink);
+    font-family: var(--font-mono);
+    font-size: .9em;
+  }
+  /* 「双击就开」不在中间折行，避免下一行以「开；」开头 */
+  .about-desc .nb { white-space: nowrap; }
+  /* GitHub 仓库：只留图标和路径，不加外框；宽高随内容，左右居中 */
   .about-repo {
     display: flex;
+    width: fit-content;
     align-items: center;
-    gap: 10px;
-    margin-bottom: 22px;
-    padding: 10px 12px;
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    color: var(--ink);
+    gap: 8px;
+    margin: 0 auto 20px;
+    color: var(--muted);
     text-decoration: none;
-    transition: border-color .16s ease, background .16s ease;
+    transition: color .16s ease;
   }
-  .about-repo:hover { border-color: var(--accent); background: var(--wash); }
-  .about-repo-icon { flex: none; width: 16px; height: 16px; fill: var(--muted); }
-  .about-repo:hover .about-repo-icon { fill: var(--accent); }
+  .about-repo:hover { color: var(--accent); }
+  .about-repo-icon { flex: none; width: 14px; height: 14px; fill: currentColor; }
   .about-repo-text {
     min-width: 0;
     font-family: var(--font-mono);
@@ -312,7 +315,7 @@
     line-height: 1.5;
     overflow-wrap: anywhere;
   }
-  .about-actions { display: flex; justify-content: flex-end; }
+  .about-actions { display: flex; justify-content: center; }
   .about-ok {
     padding: 7px 18px;
     border: 0;
@@ -727,22 +730,21 @@
   <article class="{{BODY_WRAPPER}}">{{BODY}}</article>
 </main>
 
-<dialog class="about-dialog" id="aboutDialog" aria-labelledby="aboutTitle">
+<dialog class="about-dialog" id="aboutDialog" aria-label="关于 md2x">
   <div class="about-card">
     <div class="about-head">
       <span class="about-mark" aria-hidden="true">
-        <svg viewBox="0 0 32 32">
-          <rect x="10" y="4" width="17" height="21" rx="3"/>
-          <rect class="about-mark-front" x="5" y="9" width="18" height="21" rx="3"/>
-          <path class="about-mark-line" d="M9.5 15h9M9.5 19h9M9.5 23h5.5"/>
+        <svg viewBox="0 0 40 40">
+          <rect x="16" y="4" width="17" height="21" rx="2"/>
+          <rect class="about-mark-front" x="12" y="8" width="17" height="21" rx="2"/>
+          <rect class="about-mark-front" x="8" y="12" width="17" height="21" rx="2"/>
+          <path class="about-mark-rule" d="M12.5 19h7"/>
+          <path d="M12.5 24h10M12.5 29h6"/>
         </svg>
       </span>
-      <div class="about-heading">
-        <h2 class="about-title" id="aboutTitle">关于 md2x</h2>
-        <p class="about-version">本页由 md2x <span class="about-version-num">v{{VERSION}}</span> 渲染</p>
-      </div>
+      <p class="about-version">本页由 md2x <span class="about-version-num">v{{VERSION}}</span> 渲染</p>
     </div>
-    <p class="about-desc">把 Markdown / DBML 渲染成自包含单文件 HTML 的本地 CLI。浏览器就是渲染器，导出的文件可直接分享或离线打开。</p>
+    <p class="about-desc">整个文件夹的 MD 文档合并成一份自包含 HTML，<span class="nb">双击就开</span>；<code>/mdx</code> 技能让 AI 智能体直接调用。</p>
     <a class="about-repo" href="https://github.com/yujinping/md2x" target="_blank" rel="noopener noreferrer">
       <svg class="about-repo-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.4 7.4 0 0 1 2-.27c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
       <span class="about-repo-text">github.com/yujinping/md2x</span>
