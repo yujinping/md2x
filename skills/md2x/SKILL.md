@@ -61,7 +61,7 @@ DSH Web 会给每个 shell 会话注入 `DSH_WEB_URL`。先判断：
 - 不要在预览后重复 `render`；预览输出本身就是可交付的 HTML。
 - 用户要 PDF 时直接跑 `md2x pdf`：它会复用同一份 HTML 打印，书签由 h1–h6 生成，彩色 emoji 与页内目录跳转都保留。**本机没有 Chrome/Edge/Brave/Chromium 时命令会返回 `1`**——如实转述错误并请用户装一个 Chromium 系浏览器，不要改用「让用户自己 Cmd+P」或建议装 puppeteer/wkhtmltopdf。
 - 用户说「排除 xxx」「别把 yyy 渲染进去」「忽略 zzz 目录」时，直接追加 `--exclude xxx`（`render <dir>` 和 `preview <dir>` 都支持，可重复），不要追问。规则：相对输入目录的路径，如 `--exclude drafts/`、`--exclude sub/old.md`；不带斜杠时按文件名/目录名匹配任意层级（`--exclude CHANGELOG.md`）；支持通配符（`--exclude '*.dbml'`、`--exclude 'drafts/*.md'`）；命中目录会连同整棵子树一起跳过。
-- 输入是文件夹时默认**单文件模式**：递归收集 `.md`、`.markdown`、`.dbml`（跳过 `.git`、`node_modules`、`dist`、`build`、`vendor` 等），合成一个 `index.html`，`kind` 为 `bundle`，带侧栏文档目录、章节锚点、跨文档链接与 DBML 数据字典。这是默认行为，不需要用户额外要求，也不要再问「要不要合成一个文件」。
+- 输入是文件夹时默认**单文件模式**：递归收集 `.md`、`.markdown`、`.dbml`（跳过 `.git`、`node_modules`、`dist`、`build`、`vendor` 等），合成一个 `index.html`，`kind` 为 `bundle`，带侧栏文档目录、章节锚点、跨文档链接与 DBML 数据字典。这是默认行为，不需要用户额外要求，也不要再问「要不要合成一个文件」。浏览器标签页标题会随当前文档变成「文档标题 · 合集名」（合集名取 `--title`，否则是目录名）；`--no-bundle` 逐页模式每页只有一篇，标题天然就是该篇标题。
 - 用户明确要「每个文件一个页面 / 文件索引」或需要逐页链接时，才加 `--no-bundle`（`kind` 回到 `folder`，根部 `README.md` 作为首页）；也可在 `~/.config/md2x/config.toml` 写 `bundle = false` 把默认改回逐页，命令行 `--bundle` / `--no-bundle` 始终优先。
 - 单文件输出形如 `a.md.html`、`schema.dbml.html`；逐页模式下文件夹内所有页面用同样的后缀，`.md` / `.dbml` 相对链接会被自动改写，点击可跳转。
 - 用户说「发给别人只要一个文件」「把整个目录合成一个 HTML」时，`md2x preview <dir>` 已经默认满足；要落在指定路径就再用 `md2x render <dir> -o <out.html>`（`kind:"bundle"`，默认输出 `<dir>.html`）。

@@ -95,6 +95,7 @@ md2x preview docs/ --json --no-open
 - DBML 先转成数据字典式 Markdown（表/字段/枚举/关系表格），再走同一条 Markdown 渲染链路，因此和普通文档共享排版、目录与锚点。
 - 图片内联、Mermaid 运行时只注入一次；`--full-width`、`--theme`、`--var` 与单文件一致。
 - 默认模板为 `catalog`；未设置模板时聚合也会选它，保证有「目录文件 / 章节目录」侧栏。
+- 标签页标题跟随当前文档：`catalog` 的脚本把 `document.title` 改成 `<当前 section 的 doc-banner-title> · <模板标题>`（模板标题即 `--title`，缺省为目录名）；滚动、点侧栏、`hashchange` 都会触发，`showDoc` 统一入口。同一篇里标题不变时只写一次。命中 `matchMedia('print').matches`（`md2x pdf` 在导航前就 `Emulation.setEmulatedMedia` 成 print）时整段跳过，保证导出 PDF 的 `/Title` 仍是合集名。逐页模式下没有 `.doc-section`，脚本自动不生效，每页标题天然就是该篇标题。
 - `--exclude` 在采集阶段过滤：先 `NormalizeExcludes` 去空白、`./`、尾部 `/` 与重复项；命中相对路径、目录前缀（`drafts` 连同子树）或通配符（`sub/*.md`）即跳过；不含斜杠的模式按任意层级的文件名/目录名匹配（`CHANGELOG.md`、`*.dbml`）。实现见 `internal/render/exclude.go`。
 - JSON 用 `kind:"bundle"`，附带 `docs` 篇数。
 

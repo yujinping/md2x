@@ -150,3 +150,50 @@ func TestAggregateExclude(t *testing.T) {
 		}
 	}
 }
+
+// The bundle's tab title has to follow the document being read. The behaviour is
+// browser-side, so this only pins the wiring: the template title, the banner
+// class the script reads, the separator, and the print/PDF guard. Actual
+// switching was verified in Chrome (screen media: scroll/click/hash; print
+// media: title stays the bundle name).
+func TestBundleTitleTracksCurrentDoc(t *testing.T) {
+	root := t.TempDir()
+	writeAggregateFile(t, filepath.Join(root, "README.md"), "# 概览\n")
+	writeAggregateFile(t, filepath.Join(root, "a.md"), "# A 文档\n")
+
+	res, err := Aggregate(root, AggregateOptions{Template: "catalog", Title: "演示合集"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	html := string(res.HTML)
+	for _, want := range []string{
+		`<title>演示合集</title>`,
+		`<h1 class="doc-banner-title">概览</h1>`,
+		`<h1 class="doc-banner-title">A 文档</h1>`,
+		`querySelector('.doc-banner-title')`,
+		`docTitle + ' · ' + baseTitle`,
+		`document.title = next`,
+		`matchMedia('print')`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("bundle missing %q", want)
+		}
+	}
+}
+
+func TestAggregateTitleDefaultsToFolderName(t *testing.T) {
+	root := t.TempDir()
+	writeAggregateFile(t, filepath.Join(root, "README.md"), "# 概览\n")
+
+	res, err := Aggregate(root, AggregateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Base(root)
+	if res.Title != want {
+		t.Fatalf("title = %q, want folder name %q", res.Title, want)
+	}
+	if !strings.Contains(string(res.HTML), `<title>`+want+`</title>`) {
+		t.Fatalf("bundle <title> is not the folder name")
+	}
+}

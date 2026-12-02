@@ -680,8 +680,57 @@
     var tocGroups = Array.prototype.slice.call(document.querySelectorAll('#panel-toc .toc[data-doc]'));
     var fileLinks = Array.prototype.slice.call(document.querySelectorAll('#panel-files .doc-link'));
 
+    /* ---- 标签页标题跟随当前文档：<文档标题> · <合集名> ---- */
+    // 合集名取自模板渲染出的 <title>（--title 或目录名）；逐页模式没有 .doc-section，
+    // 天然就是「一篇一个标题」，这里不必也不该改动。
+    var baseTitle = document.title;
+    var shownTitle = '';
+    var titleTimer = 0;
+    var pendingDocId = '';
+    var titleBooted = false;
+    // 打印/导出 PDF 时整份文件才是对象，别把标签页标题缩成当前这一篇。
+    var printMedia = !!(window.matchMedia && window.matchMedia('print').matches);
+
+    function applyDocTitle(id) {
+      var section = document.getElementById(id);
+      var banner = section ? section.querySelector('.doc-banner-title') : null;
+      var docTitle = banner ? banner.textContent.replace(/\s+/g, ' ').trim() : '';
+      var next = docTitle || baseTitle;
+      if (docTitle && baseTitle && docTitle !== baseTitle) next = docTitle + ' · ' + baseTitle;
+      if (next && next !== shownTitle) {
+        document.title = next;
+        shownTitle = next;
+      }
+    }
+
+    function syncDocTitle(id) {
+      if (!aggregate || printMedia) return;
+      pendingDocId = id;
+      if (!titleBooted) { titleBooted = true; applyDocTitle(id); return; }
+      // 平滑滚动会一路经过中间章节：等滚动停下来再改标题，
+      // 否则点一次侧栏，标签页标题会顺着中间几篇翻过去。
+      if (titleTimer) clearTimeout(titleTimer);
+      titleTimer = setTimeout(function () {
+        titleTimer = 0;
+        applyDocTitle(pendingDocId);
+      }, 150);
+    }
+
+    // 锚点指向哪一篇：#doc-N 直接命中，篇内标题锚点算它所在的那一篇。
+    function hashSection() {
+      var id = (location.hash || '').slice(1);
+      if (!id) return '';
+      var el = document.getElementById(id);
+      if (!el) return '';
+      var section = el.closest ? el.closest('.doc-section') : null;
+      if (section) return section.id;
+      if (el.classList && el.classList.contains('doc-section')) return el.id;
+      return '';
+    }
+
     function showDoc(id) {
       if (!aggregate) return;
+      syncDocTitle(id);
       fileLinks.forEach(function (a) {
         var on = a.getAttribute('href') === '#' + id;
         a.classList.toggle('is-current', on);
@@ -738,7 +787,7 @@
     var wantTOC = !hasFiles || (savedTab === 'toc' && hasTOC);
     selectTab(wantTOC && hasTOC ? tocTab : filesTab, false);
 
-    if (aggregate) showDoc(sections[currentSectionIndex()].id);
+    if (aggregate) showDoc(hashSection() || sections[currentSectionIndex()].id);
 
     /* 当前文件滚进可视区，长目录里不必再找 */
     function scrollCurrentFile() {
@@ -799,8 +848,19 @@
       raf = requestAnimationFrame(function () { raf = 0; syncTOC(false); });
     }, { passive: true });
     window.addEventListener('resize', function () { syncTOC(true); });
-    window.addEventListener('hashchange', function () { syncTOC(true); });
+    window.addEventListener('hashchange', function () {
+      // 篇间跳转先按锚点定标题，不依赖滚动事件（后台标签页里 rAF 不一定跑）
+      var target = hashSection();
+      if (target) showDoc(target);
+      syncTOC(true);
+    });
     syncTOC(true);
+    // 带 #doc-N 直接打开时，碎片滚动可能发生在这段脚本之后：load 后再补算一次，
+    // 后台标签页里没有 rAF，滚动事件不会来，只能靠定时器。
+    window.addEventListener('load', function () {
+      syncTOC(true);
+      setTimeout(function () { syncTOC(true); }, 120);
+    });
 
     /* 先高亮代码，再算一次章节位置：高亮会改变代码块高度 */
     try { if (window.hljs) hljs.highlightAll(); } catch (e) {}
