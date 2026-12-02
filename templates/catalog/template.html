@@ -6,13 +6,14 @@
 <script>
   // 先落定主题档位，再决定抽屉的初始状态，避免首屏闪一下再跳。
   (function () {
-    var t = document.documentElement.getAttribute('data-theme');
-    if (t !== 'light' && t !== 'dark') {
-      document.documentElement.setAttribute(
-        'data-theme',
-        window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
-      );
-    }
+    // 初始主题：先看读者手动切过的选择，其次是渲染时写入的主题（--theme，默认亮）；
+    // 都没有就落亮色。auto 不再跟随系统，避免同一份文档在不同机器上两副面孔
+    var savedTheme = null;
+    try { savedTheme = localStorage.getItem('md2x.catalog.theme'); } catch (e) {}
+    var initialTheme = savedTheme === 'light' || savedTheme === 'dark'
+      ? savedTheme
+      : document.documentElement.getAttribute('data-theme');
+    document.documentElement.setAttribute('data-theme', initialTheme === 'dark' ? 'dark' : 'light');
     try {
       var narrow = window.matchMedia && window.matchMedia('(max-width: 960px)').matches;
       // 窄屏不继承桌面端的展开偏好：抽屉默认收起，避免盖住正文。
@@ -31,7 +32,9 @@
 
   给成组的技术文档用：左侧固定 25% 宽的抽屉，顶部两枚互斥的标签页——
   「目录文件」列出预览目录里的文档，点击换页；「章节目录」是当前正文的锚点。
-  抽屉可收起，收起后在左边缘留一枚竖向书签用于重新展开。
+  抽屉可收起，收起后左上角留一枚胶囊按钮用于重新展开；顶部品牌行右侧是工具区，
+  先放主题切换（亮 / 暗，默认亮），后续功能按钮按 .rail-btn 往同一排里加。
+  正文按可用宽度的 98% 自适应。
 
   约定：
   - 入口文件必须叫 template.html，且含正文占位符
@@ -58,7 +61,8 @@
     --rail-width: 25vw;
     --rail-actual: clamp(260px, var(--rail-width), 460px);
     --doc-font-size: 16px;
-    --content-max-width: 760px;
+    /* 正文栏按可用宽度自适应：左栏展开时 = 视口 − 左栏，收起时 = 视口，各留 1% 呼吸边 */
+    --content-max-width: 98%;
     --font-display: "Iowan Old Style", "Palatino Linotype", Palatino,
       "Songti SC", "Source Han Serif SC", "Noto Serif CJK SC", Georgia, serif;
     --font-sans: "PingFang SC", "Hiragino Sans GB", "Source Han Sans SC",
@@ -141,7 +145,14 @@
     letter-spacing: .18em;
     color: var(--muted);
   }
-  .rail-close {
+  /* 顶部工具区：品牌名在左，右侧一排图标按钮——主题切换、收起抽屉，
+     以后新增的功能按钮按同样尺寸往 .rail-actions 里排即可 */
+  .rail-actions {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+  .rail-btn {
     display: grid;
     place-items: center;
     width: 32px;
@@ -153,8 +164,11 @@
     color: var(--muted);
     cursor: pointer;
   }
-  .rail-close:hover { background: var(--hover); color: var(--ink); }
-  .rail-close svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .rail-btn:hover { background: var(--hover); color: var(--ink); }
+  .rail-btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  /* 亮色里显示月亮（点了变暗），暗色里显示太阳 */
+  html[data-theme="light"] .theme-icon-sun,
+  html[data-theme="dark"] .theme-icon-moon { display: none; }
 
   /* 两枚像目录卡标签页的按钮：选中的一枚落进书架色里 */
   .tabs {
@@ -272,19 +286,19 @@
   .chapters .toc[data-doc] { display: none; }
   .chapters .toc[data-doc].is-current { display: block; }
 
-  /* ===== 收起后的竖向书签 ===== */
+  /* ===== 收起后的入口按钮：落在顶部留白里，不压正文 ===== */
   .drawer-tab {
     position: fixed;
-    left: 0;
-    top: 86px;
+    left: 14px;
+    top: 14px;
     z-index: 60;
     display: flex;
-    flex-direction: column;
+    flex-direction: row;
     align-items: center;
-    gap: 7px;
-    padding: 12px 8px 12px 7px;
+    gap: 4px;
+    padding: 7px 11px;
     border: 0;
-    border-radius: 0 10px 10px 0;
+    border-radius: 8px;
     background: var(--accent);
     color: var(--accent-ink);
     font-family: var(--font-sans);
@@ -293,12 +307,12 @@
     cursor: pointer;
     opacity: 0;
     visibility: hidden;
-    transform: translateX(-8px);
+    transform: translateY(-6px);
     transition: opacity .16s ease, transform .16s ease;
   }
   html.rail-closed .drawer-tab { opacity: 1; visibility: visible; transform: none; }
-  .drawer-tab svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-  .drawer-tab-text { writing-mode: vertical-rl; letter-spacing: .18em; }
+  .drawer-tab svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .drawer-tab-text { letter-spacing: .02em; }
 
   .scrim { display: none; }
 
@@ -306,10 +320,14 @@
   .page {
     min-height: 100vh;
     margin-left: var(--rail-actual);
-    padding: 72px clamp(28px, 5vw, 88px) 120px;
+    /* 左右留白交给正文栏的 1% 边距，保证正文宽度严格等于可用宽度的 98% */
+    padding: 72px 0 120px;
     background: var(--paper);
     transition: margin-left .24s cubic-bezier(.2, .7, .2, 1);
   }
+  /* 拖窗口宽度时不做位移过渡：.page 的 margin 由 vw 变量算出，240ms 的过渡
+     会让正文比抽屉慢半拍、短暂钻到抽屉下面；松手 150ms 后恢复，开合动画照旧 */
+  html.rail-resizing .page { transition: none; }
   html.rail-closed .page { margin-left: 0; }
 
   /* ===== 文件夹合集：一个文件里连续排多篇文档 ===== */
@@ -456,17 +474,6 @@
     }
     .page { margin-left: 0; padding: 64px 22px 96px; }
     .page-head { margin-bottom: 34px; }
-    /* 窄屏上不用竖向书签：改成左上角的小按钮，避免压住标题 */
-    .drawer-tab {
-      top: 14px;
-      left: 14px;
-      flex-direction: row;
-      gap: 4px;
-      padding: 7px 11px;
-      border-radius: 8px;
-    }
-    .drawer-tab-text { writing-mode: horizontal-tb; letter-spacing: .02em; }
-    .drawer-tab svg { width: 13px; height: 13px; }
     .scrim {
       position: fixed;
       inset: 0;
@@ -506,9 +513,16 @@
 <aside class="rail sidebar" id="rail" aria-label="文档导航">
   <div class="rail-head">
     <span class="rail-brand-name">md2x</span>
-    <button class="rail-close sidebar-toggle" id="railClose" type="button" aria-controls="rail" aria-expanded="true" aria-label="收起目录">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>
-    </button>
+    <div class="rail-actions">
+      <!-- 功能按钮位：新功能按 .rail-btn 往这一排里加，顺序从左到右 -->
+      <button class="rail-btn" id="themeToggle" type="button" aria-label="切换到暗色主题" aria-pressed="false" title="切换主题（亮 / 暗）">
+        <svg class="theme-icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>
+        <svg class="theme-icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+      </button>
+      <button class="rail-btn rail-close sidebar-toggle" id="railClose" type="button" aria-controls="rail" aria-expanded="true" aria-label="收起目录">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>
+      </button>
+    </div>
   </div>
 
   <div class="tabs" role="tablist" aria-label="文档导航视图">
@@ -548,6 +562,7 @@
     var closeBtn = document.getElementById('railClose');
     var scrim = document.getElementById('scrim');
     var tabs = Array.prototype.slice.call(document.querySelectorAll('.rail [role="tab"]'));
+    var themeBtn = document.getElementById('themeToggle');
     var filesTab = document.getElementById('tab-files');
     var tocTab = document.getElementById('tab-toc');
 
@@ -555,7 +570,34 @@
       return window.matchMedia && window.matchMedia('(max-width: 960px)').matches;
     }
 
+    /* ---- 主题：亮 / 暗 交替，选中值记住 ---- */
+    function currentTheme() {
+      return root.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+    }
+    function applyTheme(theme, persist) {
+      root.setAttribute('data-theme', theme);
+      themeBtn.setAttribute('aria-pressed', theme === 'dark' ? 'true' : 'false');
+      themeBtn.setAttribute('aria-label', theme === 'dark' ? '切换到亮色主题' : '切换到暗色主题');
+      themeBtn.setAttribute('title', theme === 'dark' ? '当前：暗色，点击切到亮色' : '当前：亮色，点击切到暗色');
+      if (persist) {
+        try { localStorage.setItem('md2x.catalog.theme', theme); } catch (e) {}
+      }
+    }
+    themeBtn.addEventListener('click', function () {
+      applyTheme(currentTheme() === 'dark' ? 'light' : 'dark', true);
+    });
+    applyTheme(currentTheme(), false);
+
     /* ---- 抽屉 ---- */
+    /* resize 期间临时关掉 .page 的 margin 过渡：否则拖动窗口时正文比抽屉慢半拍，
+       会短暂滑到抽屉下面；150ms 后恢复，点开合抽屉的动画不受影响 */
+    var resizeTimer = 0;
+    window.addEventListener('resize', function () {
+      root.classList.add('rail-resizing');
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(function () { root.classList.remove('rail-resizing'); }, 150);
+    }, { passive: true });
+
     function setRail(open, persist) {
       root.classList.toggle('rail-closed', !open);
       openBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
