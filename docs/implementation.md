@@ -249,7 +249,7 @@ CI：
 3. **字体/模板保真**：Markdown 的排版依赖模板与系统字体；与归档的 Rust 输出做像素级对比尚未自动化。`sample`/`paper` 也没有 highlight.js，需要语法着色时用 `docs` / `catalog` 模板。
 4. **MCP**：本版未实现；CLI + skill 已覆盖 AI 调用面，后续可按官方 Go SDK 加薄适配。
 5. **文件夹资源**：图片已内联；PDF/附件等非图片相对链接尚未复制到缓存目录。
-6. **发布**：当前版本 `1.7.8`；跨平台二进制由 Go CI 构建，tag 时自动生成 `SHA256SUMS.txt` 并按 `.github/release-notes/<tag>.md` 创建 GitHub Release；发版后用 `scripts/install-local.sh` 把新版本装到 `~/.local/bin/md2x`；Homebrew/npm 分发、`md2x skill install` 的默认目录约定待定。
+6. **发布**：当前版本 `1.8.0`；跨平台二进制由 Go CI 构建，tag 时自动生成 `SHA256SUMS.txt` 并按 `.github/release-notes/<tag>.md` 创建 GitHub Release；发版后用 `scripts/install-local.sh` 把新版本装到 `~/.local/bin/md2x`；Homebrew/npm 分发、`md2x skill install` 的默认目录约定待定。
 
 ## 7. 验收清单
 
