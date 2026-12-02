@@ -16,6 +16,7 @@ import (
 	"github.com/yujinping/md2x/internal/config"
 	"github.com/yujinping/md2x/internal/preview"
 	"github.com/yujinping/md2x/internal/render"
+	"github.com/yujinping/md2x/internal/skill"
 )
 
 const usageText = `md2x — Markdown / DBML to self-contained HTML
@@ -716,25 +717,56 @@ func skillShow(args []string) int {
 	if _, err := parseFlags(fs, args); err != nil {
 		return flagError("skill", jsonRequested(args), err)
 	}
-	data, err := md2x.Assets.ReadFile("skills/md2x/SKILL.md")
+	data, err := skillArtifact()
 	if err != nil {
 		return fail("skill", *jsonMode, err)
 	}
 	if *jsonMode {
-		emitJSON(map[string]any{"ok": true, "command": "skill", "content": string(data)})
+		emitJSON(map[string]any{"ok": true, "command": "skill", "content": string(data), "version": md2x.Version})
 		return 0
 	}
 	_, _ = os.Stdout.Write(data)
 	return 0
 }
 
+// skillArtifact is the embedded skill with the running version written into
+// its frontmatter metadata, so the installed copy records which md2x made it.
+func skillArtifact() ([]byte, error) {
+	data, err := md2x.Assets.ReadFile("skills/md2x/SKILL.md")
+	if err != nil {
+		return nil, err
+	}
+	return skill.WithVersion(data, md2x.Version), nil
+}
+
+// installSkillFile writes the skill under dir unless the installed copy is
+// newer than this binary. It returns the installed path, the version found in
+// the existing copy, and whether the write was skipped to protect it.
+func installSkillFile(dir string, force bool) (string, string, bool, error) {
+	data, err := skillArtifact()
+	if err != nil {
+		return "", "", false, err
+	}
+	path := filepath.Join(dir, "md2x", "SKILL.md")
+	if existing, readErr := os.ReadFile(path); readErr == nil && !force {
+		if installed := skill.VersionOf(existing); installed != "" && skill.Compare(installed, md2x.Version) > 0 {
+			return path, installed, true, nil
+		}
+	}
+	if err := writeHTML(path, data); err != nil {
+		return path, "", false, err
+	}
+	return path, "", false, nil
+}
+
 func skillInstall(args []string) int {
 	fs := newFlagSet("skill install")
 	var dir string
 	jsonMode := fs.Bool("json", false, "print one JSON object")
+	force := fs.Bool("force", false, "overwrite an installed skill from a newer md2x")
 	fs.StringVar(&dir, "dir", "", "skills root (default ~/.agents/skills)")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "Usage: md2x skill install [--dir <skills-root>] [--json]")
+		fmt.Fprintln(os.Stderr, "Usage: md2x skill install [--dir <skills-root>] [--force] [--json]")
 	}
 	if _, err := parseFlags(fs, args); err != nil {
 		return flagError("skill", jsonRequested(args), err)
@@ -746,17 +778,28 @@ func skillInstall(args []string) int {
 		}
 		dir = filepath.Join(home, ".agents", "skills")
 	}
-	data, err := md2x.Assets.ReadFile("skills/md2x/SKILL.md")
+	path, installed, skipped, err := installSkillFile(dir, *force)
 	if err != nil {
 		return fail("skill", *jsonMode, err)
 	}
-	path := filepath.Join(dir, "md2x", "SKILL.md")
-	if err := writeHTML(path, data); err != nil {
-		return fail("skill", *jsonMode, err)
-	}
 	abs, _ := filepath.Abs(path)
+	if skipped {
+		if *jsonMode {
+			emitJSON(map[string]any{
+				"ok":                true,
+				"command":           "skill",
+				"installed":         abs,
+				"skipped":           true,
+				"installed_version": installed,
+				"version":           md2x.Version,
+			})
+			return 0
+		}
+		fmt.Fprintf(os.Stderr, "md2x skill: %s is v%s, newer than this md2x (v%s); pass --force to overwrite\n", abs, installed, md2x.Version)
+		return 0
+	}
 	if *jsonMode {
-		emitJSON(map[string]any{"ok": true, "command": "skill", "installed": abs})
+		emitJSON(map[string]any{"ok": true, "command": "skill", "installed": abs, "version": md2x.Version})
 		return 0
 	}
 	fmt.Println(abs)

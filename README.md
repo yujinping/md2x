@@ -67,8 +67,9 @@ md2x preview docs/ --json --no-open
 md2x preview docs/ --no-bundle   # 逐页预览，保留文件索引
 md2x preview docs/ --exclude drafts/ --exclude CHANGELOG.md   # 排除文件/子目录
 
-# 安装 AI skill
+# 安装 AI skill（写入当前版本；已安装的副本更新时不会被降级覆盖）
 md2x skill install
+md2x skill install --force   # 明确用当前二进制覆盖更新的本地副本
 ```
 
 `render` 默认输出到输入文件同目录、扩展名换成 `.html`；输入是文件夹时改为聚合导出，默认输出 `<文件夹名>.html`（如 `docs/` → `docs.html`）；`-o -` 把 HTML 写到 stdout。聚合默认使用 `catalog` 模板，侧栏「目录文件」是页内锚点，右侧连续展示全部文档。文件夹渲染可用 `--exclude`（可重复）跳过文件或子目录：`drafts/` 排除整棵子树，`CHANGELOG.md` 或 `*.dbml` 按名字匹配任意层级。

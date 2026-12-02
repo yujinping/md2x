@@ -7,6 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	md2x "github.com/yujinping/md2x"
+	"github.com/yujinping/md2x/internal/skill"
 )
 
 // Keep tests hermetic: never pick up the developer's real user config.
@@ -262,5 +265,38 @@ func TestCLIRenderDirectory(t *testing.T) {
 func TestDefaultBundleOutput(t *testing.T) {
 	if got := defaultBundleOutput("docs/"); got != "docs.html" {
 		t.Fatalf("output = %q", got)
+	}
+}
+
+func TestInstallSkillProtectsNewerCopy(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "md2x", "SKILL.md")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	newer := "---\nname: md2x\ndescription: hand edited\nmetadata:\n  version: \"9.9.9\"\n---\n"
+	if err := os.WriteFile(path, []byte(newer), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, installed, skipped, err := installSkillFile(dir, false); err != nil || !skipped || installed != "9.9.9" {
+		t.Fatalf("installSkillFile = skipped %v installed %q err %v, want skip of 9.9.9", skipped, installed, err)
+	}
+	if data, _ := os.ReadFile(path); string(data) != newer {
+		t.Fatal("newer installed skill was overwritten without --force")
+	}
+
+	if _, installed, skipped, err := installSkillFile(dir, true); err != nil || skipped || installed != "" {
+		t.Fatalf("forced install = skipped %v installed %q err %v", skipped, installed, err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := skill.VersionOf(data); v != md2x.Version {
+		t.Fatalf("installed skill version = %q, want %q", v, md2x.Version)
+	}
+	if !strings.Contains(string(data), "name: md2x") {
+		t.Fatalf("installed skill looks wrong:\n%s", data)
 	}
 }

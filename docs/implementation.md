@@ -124,7 +124,10 @@ md2x version --json
 md2x skill show
 md2x skill install            # 默认 ~/.agents/skills/md2x/SKILL.md
 md2x skill install --dir DIR
+md2x skill install --force    # 覆盖版本更新的本地副本
 ```
+
+`skill install` 会把当前二进制版本写进 frontmatter 的 `metadata.version`。安装前读已安装副本的版本：比当前二进制新时输出 `skipped: true` 并保留原文件（人类可读模式在 stderr 提示），只有 `--force` 才覆盖——避免拿旧版 md2x 装回旧 skill。
 
 退出码：`0` 成功，`1` 渲染/IO 失败，`2` 用法错误。`--json` 模式下错误也输出一行 JSON：`{"ok":false,"command":"...","error":"..."}`。
 
