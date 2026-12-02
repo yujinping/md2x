@@ -84,3 +84,109 @@ func TestMermaidToD2LabelForms(t *testing.T) {
 		}
 	}
 }
+
+func TestMermaidToD2ModuleColours(t *testing.T) {
+	src := `flowchart LR
+  subgraph edge["边缘计量面"]
+    E1["令牌缓存"] --> E2["余额闸门"]
+  end
+  subgraph data["数据层"]
+    P1[("pg")]
+  end
+  E2 --> P1
+  E1 --> E2
+`
+	d2, ok := mermaidToD2(src)
+	if !ok {
+		t.Fatal("conversion failed")
+	}
+	for _, want := range []string{
+		"classes: {",
+		`mod0: { style: { fill: "#EAF1FE"; stroke: "#2F6FEB"; font-color: "#16325C"; border-radius: 8 } }`,
+		`mod1: { style: { fill: "#E8F6EE"; stroke: "#1F8A4C"; font-color: "#0E3B24"; border-radius: 8 } }`,
+		`n_E1.class: mod0`,
+		`n_P1.class: mod1`,
+		`style: { fill: "#F6F9FF"; stroke: "#2F6FEB"; stroke-width: 2; stroke-dash: 4`,
+		`c_edge.n_E2 -> c_data.n_P1`,
+		`style.stroke: "#6E93D8"`,
+	} {
+		if !strings.Contains(d2, want) {
+			t.Errorf("d2 missing %q:\n%s", want, d2)
+		}
+	}
+	// An edge inside one module keeps the neutral stroke.
+	if strings.Contains(d2, "c_edge.n_E1 -> c_edge.n_E2 {\n  style.stroke") {
+		t.Errorf("intra-module edge should stay neutral:\n%s", d2)
+	}
+}
+
+func TestMermaidToD2DarkPalette(t *testing.T) {
+	src := `flowchart TB
+  subgraph a["甲"]
+    A1["节点"]
+  end
+`
+	light, ok := mermaidToD2(src)
+	if !ok {
+		t.Fatal("conversion failed")
+	}
+	dark, ok := mermaidToD2Theme(src, true)
+	if !ok {
+		t.Fatal("dark conversion failed")
+	}
+	if light == dark {
+		t.Fatal("dark palette should produce a different source")
+	}
+	if !strings.Contains(dark, "#16233B") || !strings.Contains(dark, "#6EA8FF") {
+		t.Fatalf("dark palette colours missing:\n%s", dark)
+	}
+	if strings.Contains(dark, "#EAF1FE") {
+		t.Fatalf("dark source should not carry light fills:\n%s", dark)
+	}
+}
+
+func TestMermaidToD2NoSubgraphStaysNeutral(t *testing.T) {
+	src := "flowchart LR\n  A[\"一\"] --> B[\"二\"]\n"
+	d2, ok := mermaidToD2(src)
+	if !ok {
+		t.Fatal("conversion failed")
+	}
+	if strings.Contains(d2, "classes:") || strings.Contains(d2, ".class:") {
+		t.Fatalf("diagram without subgraphs should not get module classes:\n%s", d2)
+	}
+	if !strings.Contains(d2, "n_A -> n_B") {
+		t.Fatalf("edge missing:\n%s", d2)
+	}
+}
+
+func TestMermaidToD2NestedPaths(t *testing.T) {
+	src := `flowchart TB
+  subgraph cloud["云上环境"]
+    subgraph vpc["VPC"]
+      A["网关"] --> B["服务"]
+    end
+    C["对象存储"]
+  end
+  D["客户端"]
+  D --> A
+  B --> C
+`
+	d2, ok := mermaidToD2(src)
+	if !ok {
+		t.Fatal("conversion failed")
+	}
+	for _, want := range []string{
+		`c_cloud.c_vpc.n_A -> c_cloud.c_vpc.n_B`,
+		`n_D -> c_cloud.c_vpc.n_A`,
+		`c_cloud.c_vpc.n_B -> c_cloud.n_C`,
+		`c_vpc: "VPC" {`,
+		`fill: "transparent"`,
+	} {
+		if !strings.Contains(d2, want) {
+			t.Errorf("d2 missing %q:\n%s", want, d2)
+		}
+	}
+	if strings.Contains(d2, "\nc_vpc.") {
+		t.Errorf("nested keys must be fully qualified:\n%s", d2)
+	}
+}

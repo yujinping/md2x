@@ -190,8 +190,10 @@ func bakeDiagrams(doc string, opts Options) (string, bool, bool, []string) {
 
 	for i, block := range blocks {
 		if d2Bin != "" && (mode == "auto" || mode == "d2") && block.flow {
-			if d2src, ok := mermaidToD2(block.source); ok {
-				if svg, err := renderD2Cached(d2Bin, d2src); err == nil && svg.light != "" {
+			d2light, ok := mermaidToD2(block.source)
+			d2dark, _ := mermaidToD2Theme(block.source, true)
+			if ok {
+				if svg, err := renderD2Cached(d2Bin, d2light, d2dark); err == nil && svg.light != "" {
 					replacements[i] = diagramFigure(svg)
 					anyBaked = true
 					continue
@@ -402,10 +404,11 @@ func writeDiagramCache(prefix, theme, source, svg string) {
 	}
 }
 
-func renderD2Cached(d2Bin, src string) (diagramSVG, error) {
+func renderD2Cached(d2Bin, src, darkSrc string) (diagramSVG, error) {
 	var svg diagramSVG
-	light := readDiagramCache("d2-light", "v3", src)
-	dark := readDiagramCache("d2-dark", "v3", src)
+	key := src + "\x00" + darkSrc
+	light := readDiagramCache("d2-light", "v4", key)
+	dark := readDiagramCache("d2-dark", "v4", key)
 	if light != "" {
 		svg.light = light
 		svg.dark = dark
@@ -419,12 +422,12 @@ func renderD2Cached(d2Bin, src string) (diagramSVG, error) {
 	if err != nil {
 		return svg, err
 	}
-	writeDiagramCache("d2-light", "v3", src, svg.light)
-	svg.dark, _ = runD2(d2Bin, src, 200)
+	writeDiagramCache("d2-light", "v4", key, svg.light)
+	svg.dark, _ = runD2(d2Bin, darkSrc, 200)
 	if svg.dark == "" {
 		svg.dark = svg.light
 	} else {
-		writeDiagramCache("d2-dark", "v3", src, svg.dark)
+		writeDiagramCache("d2-dark", "v4", key, svg.dark)
 	}
 	return svg, nil
 }

@@ -37,6 +37,13 @@ type d2Edge struct {
 // express faithfully in D2. Anything else returns ok=false so the caller can
 // fall back to Mermaid.
 func mermaidToD2(src string) (string, bool) {
+	return mermaidToD2Theme(src, false)
+}
+
+// mermaidToD2Theme renders the same chart with the palette that matches the
+// page theme: D2 diagrams are baked twice (light and dark), so the module
+// colours have to be chosen per background.
+func mermaidToD2Theme(src string, dark bool) (string, bool) {
 	c := &flowConverter{
 		containers:    map[string]*d2Container{},
 		containerByID: map[string]string{},
@@ -44,7 +51,13 @@ func mermaidToD2(src string) (string, bool) {
 		nodeOrder:     []string{},
 		keys:          map[string]string{},
 	}
-	return c.convert(src)
+	if !c.convert(src) {
+		return "", false
+	}
+	if dark {
+		return c.render(darkPalette), true
+	}
+	return c.render(lightPalette), true
 }
 
 type flowConverter struct {
@@ -59,7 +72,7 @@ type flowConverter struct {
 	keys           map[string]string
 }
 
-func (c *flowConverter) convert(src string) (string, bool) {
+func (c *flowConverter) convert(src string) bool {
 	lines := strings.Split(strings.ReplaceAll(src, "\r\n", "\n"), "\n")
 	headerSeen := false
 	for _, raw := range lines {
@@ -70,7 +83,7 @@ func (c *flowConverter) convert(src string) (string, bool) {
 		if !headerSeen {
 			kind, dir, ok := parseFlowHeader(line)
 			if !ok {
-				return "", false
+				return false
 			}
 			headerSeen = true
 			c.direction = dir
@@ -83,14 +96,11 @@ func (c *flowConverter) convert(src string) (string, bool) {
 				continue
 			}
 			if !c.statement(stmt) {
-				return "", false
+				return false
 			}
 		}
 	}
-	if !headerSeen || len(c.nodes) == 0 {
-		return "", false
-	}
-	return c.render(), true
+	return headerSeen && len(c.nodes) > 0
 }
 
 func parseFlowHeader(line string) (kind, direction string, ok bool) {
@@ -491,26 +501,84 @@ func (c *flowConverter) d2ID(nodeID string) string {
 	return key
 }
 
+// path is the fully qualified D2 key of a node. Nested subgraphs contribute
+// one segment per level: a node inside cloud > vpc is c_cloud.c_vpc.n_A.
 func (c *flowConverter) path(nodeID string) string {
 	n := c.nodes[nodeID]
-	key := c.d2ID(nodeID)
-	if n.container != "" {
-		return n.container + "." + key
+	if n == nil {
+		return c.d2ID(nodeID)
 	}
-	return key
+	var segments []string
+	for key := n.container; key != ""; key = c.containers[key].parent {
+		segments = append([]string{key}, segments...)
+	}
+	segments = append(segments, c.d2ID(nodeID))
+	return strings.Join(segments, ".")
 }
 
-func (c *flowConverter) render() string {
+// rootContainer walks up to the top-level subgraph a container belongs to.
+func (c *flowConverter) rootContainer(key string) string {
+	for key != "" {
+		container, ok := c.containers[key]
+		if !ok || container.parent == "" {
+			return key
+		}
+		key = container.parent
+	}
+	return ""
+}
+
+// moduleSlots gives every top-level subgraph a palette slot in the order the
+// subgraphs appear, so the same diagram always gets the same colours.
+func (c *flowConverter) moduleSlots() (map[string]int, []string) {
+	slots := map[string]int{}
+	var order []string
+	for _, key := range c.containerOrder {
+		if c.containers[key].parent != "" {
+			continue
+		}
+		slots[key] = len(order)
+		order = append(order, key)
+	}
+	return slots, order
+}
+
+// moduleOf returns the palette slot of the module a node belongs to, and false
+// for nodes that sit outside every subgraph.
+func (c *flowConverter) moduleOf(id string, slots map[string]int) (int, bool) {
+	node, ok := c.nodes[id]
+	if !ok || node.container == "" {
+		return 0, false
+	}
+	root := c.rootContainer(node.container)
+	slot, ok := slots[root]
+	return slot, ok
+}
+
+func (c *flowConverter) render(p palette) string {
+	slots, order := c.moduleSlots()
+
 	var b strings.Builder
 	b.WriteString("direction: ")
 	b.WriteString(c.direction)
-	b.WriteString("\n\n")
+	b.WriteString("\n")
+
+	if len(order) > 0 {
+		b.WriteString("\nclasses: {\n")
+		for slot := range order {
+			style := p.slot(slot)
+			fmt.Fprintf(&b, "  %s: { style: { fill: %s; stroke: %s; font-color: %s; border-radius: 8 } }\n",
+				moduleClassName(slot), d2Quote(style.Fill), d2Quote(style.Stroke), d2Quote(style.Text))
+		}
+		b.WriteString("}\n")
+	}
+	b.WriteString("\n")
 
 	// Root nodes.
 	for _, id := range c.nodeOrder {
 		n := c.nodes[id]
 		if n.container == "" {
-			c.writeNode(&b, n, "")
+			c.writeNode(&b, n, "", slots, p)
 		}
 	}
 	for _, key := range c.containerOrder {
@@ -518,50 +586,78 @@ func (c *flowConverter) render() string {
 		if container.parent != "" {
 			continue
 		}
-		c.writeContainer(&b, container, "")
+		c.writeContainer(&b, container, "", slots, p)
 	}
 	for _, e := range c.edges {
-		op := "->"
-		if e.open {
-			op = "--"
-		}
-		fmt.Fprintf(&b, "%s %s %s", c.path(e.from), op, c.path(e.to))
-		if e.label != "" {
-			fmt.Fprintf(&b, ": %s", d2Quote(e.label))
-		}
-		if e.dashed || e.thick {
-			b.WriteString(" {\n")
-			if e.dashed {
-				b.WriteString("  style.stroke-dash: 5\n")
-			}
-			if e.thick {
-				b.WriteString("  style.stroke-width: 3\n")
-			}
-			b.WriteString("}")
-		}
-		b.WriteString("\n")
+		c.writeEdge(&b, e, slots, p)
 	}
 	return b.String()
 }
 
-func (c *flowConverter) writeContainer(b *strings.Builder, container *d2Container, indent string) {
+func (c *flowConverter) writeEdge(b *strings.Builder, e d2Edge, slots map[string]int, p palette) {
+	op := "->"
+	if e.open {
+		op = "--"
+	}
+	fmt.Fprintf(b, "%s %s %s", c.path(e.from), op, c.path(e.to))
+	if e.label != "" {
+		fmt.Fprintf(b, ": %s", d2Quote(e.label))
+	}
+
+	var styles []string
+	if fromSlot, ok := c.moduleOf(e.from, slots); ok {
+		if toSlot, ok2 := c.moduleOf(e.to, slots); !ok2 || fromSlot != toSlot {
+			// A flow that crosses a module boundary carries the colour of the
+			// module it leaves, which is what makes data flow readable.
+			styles = append(styles, "style.stroke: "+d2Quote(p.slot(fromSlot).Edge))
+			styles = append(styles, "style.stroke-width: 2")
+		}
+	}
+	if e.dashed {
+		styles = append(styles, "style.stroke-dash: 5")
+	}
+	if e.thick {
+		styles = append(styles, "style.stroke-width: 3")
+	}
+	if len(styles) > 0 {
+		b.WriteString(" {\n")
+		for _, line := range styles {
+			b.WriteString("  " + line + "\n")
+		}
+		b.WriteString("}")
+	}
+	b.WriteString("\n")
+}
+
+func (c *flowConverter) writeContainer(b *strings.Builder, container *d2Container, indent string, slots map[string]int, p palette) {
 	fmt.Fprintf(b, "%s%s: %s {\n", indent, container.key, d2Quote(container.label))
+	if slot, ok := slots[c.rootContainer(container.key)]; ok {
+		style := p.slot(slot)
+		// Nested subgraphs keep the module hue but drop the fill, so the
+		// inner boundary reads as a subdivision instead of a new module.
+		fill := d2Quote(style.Container)
+		if container.parent != "" {
+			fill = d2Quote("transparent")
+		}
+		fmt.Fprintf(b, "%s  style: { fill: %s; stroke: %s; stroke-width: 2; stroke-dash: 4; border-radius: 12; font-color: %s }\n",
+			indent, fill, d2Quote(style.Stroke), d2Quote(style.Text))
+	}
 	for _, id := range c.nodeOrder {
 		n := c.nodes[id]
 		if n.container == container.key {
-			c.writeNode(b, n, indent+"  ")
+			c.writeNode(b, n, indent+"  ", slots, p)
 		}
 	}
 	for _, key := range c.containerOrder {
 		child := c.containers[key]
 		if child.parent == container.key {
-			c.writeContainer(b, child, indent+"  ")
+			c.writeContainer(b, child, indent+"  ", slots, p)
 		}
 	}
 	b.WriteString(indent + "}\n\n")
 }
 
-func (c *flowConverter) writeNode(b *strings.Builder, n *d2Node, indent string) {
+func (c *flowConverter) writeNode(b *strings.Builder, n *d2Node, indent string, slots map[string]int, p palette) {
 	label := n.label
 	if label == "" {
 		label = n.key
@@ -570,9 +666,14 @@ func (c *flowConverter) writeNode(b *strings.Builder, n *d2Node, indent string) 
 	if n.shape != "" && n.shape != "rectangle" {
 		fmt.Fprintf(b, " {\n%s  shape: %s\n%s}", indent, n.shape, indent)
 		b.WriteString("\n")
-		return
+	} else {
+		b.WriteString("\n")
 	}
-	b.WriteString("\n")
+	if slot, ok := c.moduleOf(n.key, slots); ok {
+		// Classes are written where the node lives: a fully qualified path here
+		// would create a second, implicitly styled node inside the container.
+		fmt.Fprintf(b, "%s%s.class: %s\n", indent, c.d2ID(n.key), moduleClassName(slot))
+	}
 }
 
 func d2Quote(s string) string {

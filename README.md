@@ -10,7 +10,7 @@
 
 - **Markdown**：GFM、表格、任务列表、脚注、标题自动 id、中文强调修正、代码高亮（`docs` 模板）、本地图片内联。
 - **DBML**：解析 Table / Column / Ref / Enum / TableGroup / Note / indexes，生成交互式关系图 + 数据字典。
-- **Mermaid / D2 图表**：默认在构建期把图烘成静态 SVG（本机 Chrome）；flowchart/graph 若检测到 `d2` CLI 会先转成 D2 渲染。失败才回退到 Mermaid 运行时，导出文件仍可独立打开。
+- **Mermaid / D2 图表**：默认在构建期把图烘成静态 SVG（本机 Chrome）；flowchart/graph 若检测到 `d2` CLI 会先转成 D2 渲染，并**按 subgraph 给每个大模块配一种色系**（节点、边框、跨模块连线一起上色，浅/深两套），架构图的边界与数据流向一眼可读。失败才回退到 Mermaid 运行时，导出文件仍可独立打开。
 - **PDF**：`md2x pdf` 调用本机 Chromium（Chrome / Edge / Brave / Chromium）无头打印，保留彩色 emoji、页内目录可跳转、按 h1–h6 生成的 PDF 书签与无障碍标签；不依赖 Node、puppeteer、wkhtmltopdf。
 - **模板**：`sample`（阅读）、`docs`（侧边栏文档）、`catalog`（目录抽屉：目录文件 / 章节目录）、`paper`（打印），支持 `--var` 覆盖 CSS 变量。
 - **预览**：单个文件或整个文件夹渲染到稳定缓存路径，生成静态 `index.html`，不启动 HTTP 服务；文件夹根部的 `README.md` 直接作为首页。
@@ -24,7 +24,7 @@
 图表烘焙使用可选的外部工具，缺失时自动回退，不影响导出：
 
 - **Google Chrome / Chromium**：把 Mermaid 图在构建期渲染成静态 SVG（`MD2X_CHROME` 可指定路径）。
-- **d2**（`brew install d2`）：把 Mermaid `flowchart`/`graph` 自动转成 D2 再渲染（`MD2X_D2` 可指定路径）。
+- **d2**（`brew install d2`）：把 Mermaid `flowchart`/`graph` 自动转成 D2 再渲染，并按 subgraph 模块分色（`MD2X_D2` 可指定路径）。
 - 渲染不需要 CGO、Rust、Node；**导出 PDF 需要本机装一个 Chromium 系浏览器**（Safari / Firefox 无法无人值守打印，检测不到会直接报错，不做降级）
 
 ## 构建
