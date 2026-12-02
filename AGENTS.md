@@ -25,8 +25,9 @@ CI 在 `.github/workflows/go.yml`：push 到任意分支跑 build/vet/race-test�
    ```
    推完等 CI：`gh run watch <run-id> --exit-status`，release job 失败就 `gh run rerun <run-id> --failed`（macOS runner 排队久了会被 cancel，重跑即可）。
 5. **回验**：`gh release view v<version>` 确认非草稿、附件 5 个二进制 + `SHA256SUMS.txt`、正文与 notes 一致。
-6. **更新本地版本（必须做，别让用户手动同步）**：
+6. **更新本地版本（必须做，别让用户手动同步）**：推 `v*` tag 时 `pre-push` hook 会自动执行 `scripts/install-local.sh`；hook 没装或安装失败时手动补跑：
    ```bash
+   ./scripts/setup-hooks.sh     # 新 clone / 新机器跑一次，链接 pre-push
    ./scripts/install-local.sh   # build 后 install 到 ~/.local/bin/md2x 并打印 version --json
    ```
    发版结束的标志是 `md2x version --json` 已等于新版本。
@@ -34,6 +35,14 @@ CI 在 `.github/workflows/go.yml`：push 到任意分支跑 build/vet/race-test�
    ```bash
    git -c http.proxy= -c https.proxy= push https://gitee.com/yujinping8620/md2x.git main v<version>
    ```
+
+## Git hooks
+
+`./scripts/setup-hooks.sh` 把版本化的 `scripts/hooks/pre-push` 链到 `.git/hooks/pre-push`（不覆盖其它 hook）：
+
+- 推 `v*` tag 时自动跑 `scripts/install-local.sh`，把新版本装到 `~/.local/bin/md2x`；
+- 安装失败只告警，不阻断发布推送；分支推送、tag 删除不触发；
+- 临时跳过：`MD2X_SKIP_LOCAL_INSTALL=1 git push origin v<version>`。
 
 ## 约定
 

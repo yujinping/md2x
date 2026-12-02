@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Keep the local md2x install in sync whenever a release tag is pushed.
+# Linked into .git/hooks/pre-push by scripts/setup-hooks.sh.
+#
+# Escape hatch: MD2X_SKIP_LOCAL_INSTALL=1 git push --tags
+set -uo pipefail
+
+[ "${MD2X_SKIP_LOCAL_INSTALL:-0}" = "1" ] && exit 0
+
+root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+
+tag=""
+while read -r _local_ref local_sha remote_ref _remote_sha; do
+  case "$remote_ref" in
+    refs/tags/v*)
+      # all-zero local sha means the tag is being deleted
+      case "$local_sha" in
+        0000000000000000000000000000000000000000) ;;
+        *) tag="$remote_ref" ;;
+      esac
+      ;;
+  esac
+done
+
+[ -n "$tag" ] || exit 0
+
+echo "pre-push: ${tag#refs/tags/} is going out, updating the local md2x install" >&2
+if ! "$root/scripts/install-local.sh"; then
+  echo "pre-push: local install failed; the release push continues anyway" >&2
+fi
+exit 0
