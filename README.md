@@ -61,9 +61,10 @@ md2x render schema.dbml -o schema.html --theme light
 # stdin
 cat README.md | md2x render - -o readme.html
 
-# 预览单个文件/整个文件夹（默认打开系统浏览器）
+# 预览单个文件/整个文件夹（默认打开系统浏览器；文件夹合并成一个 HTML）
 md2x preview docs/
 md2x preview docs/ --json --no-open
+md2x preview docs/ --no-bundle   # 逐页预览，保留文件索引
 
 # 安装 AI skill
 md2x skill install
@@ -80,9 +81,10 @@ md2x skill install
 template = "catalog"
 theme = "light"
 diagram = "auto"   # auto / d2 / svg / mermaid
+bundle = true      # 文件夹预览默认合并成一个 HTML；false 恢复逐页
 ```
 
-查找顺序：`$MD2X_CONFIG` → `$XDG_CONFIG_HOME/md2x/config.toml` → `~/.config/md2x/config.toml` → `os.UserConfigDir()/md2x/config.toml`（macOS 为 `~/Library/Application Support`）。只读取 `template`、`theme`、`diagram` 三个键；命令行参数始终优先。
+查找顺序：`$MD2X_CONFIG` → `$XDG_CONFIG_HOME/md2x/config.toml` → `~/.config/md2x/config.toml` → `os.UserConfigDir()/md2x/config.toml`（macOS 为 `~/Library/Application Support`）。只读取 `template`、`theme`、`diagram`、`bundle` 四个键；命令行参数始终优先。
 
 ### 图表：Mermaid → 静态 SVG / D2
 
@@ -138,8 +140,16 @@ d2 不在 PATH 时可用 `MD2X_D2=/path/to/d2` 指定；Chrome 可用 `MD2X_CHRO
 {"ok":true,"command":"render","input":"/abs/docs","output":"/abs/docs.html","kind":"bundle","title":"docs","bytes":1234567,"docs":10,"headings":366,"has_mermaid":true,"warnings":[]}
 ```
 
+文件夹预览默认合并成一个 HTML（`kind:"bundle"`，带 `docs`/`bytes`）：
+
 ```json
-{"ok":true,"command":"preview","kind":"folder","input":"/abs/docs","root":"/abs/cache/docs-1a2b3c4d5e","output":"/abs/cache/docs-1a2b3c4d5e/index.html","opened":false,"pages":[],"warnings":[]}
+{"ok":true,"command":"preview","kind":"bundle","input":"/abs/docs","root":"/abs/cache/docs-1a2b3c4d5e","output":"/abs/cache/docs-1a2b3c4d5e/index.html","opened":false,"docs":10,"bytes":1234567,"pages":[],"warnings":[]}
+```
+
+`--no-bundle`（或配置 `bundle = false`）恢复逐页预览，输出 `kind:"folder"` 和 `pages`：
+
+```json
+{"ok":true,"command":"preview","kind":"folder","input":"/abs/docs","root":"/abs/cache/docs-1a2b3c4d5e","output":"/abs/cache/docs-1a2b3c4d5e/index.html","opened":false,"pages":[{"input":"/abs/docs/a.md","output":"/abs/cache/docs-1a2b3c4d5e/a.md.html","rel":"a.md","title":"A","kind":"markdown","bytes":12345}],"warnings":[]}
 ```
 
 退出码：`0` 成功，`1` 渲染/IO 失败，`2` 用法错误。

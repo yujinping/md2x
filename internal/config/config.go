@@ -1,8 +1,8 @@
 // Package config reads md2x's optional user configuration.
 //
 // md2x uses a deliberately small TOML subset: top-level key = "value" pairs,
-// comments, and quoted or bare values. Only template, theme and diagram are understood;
-// unknown keys are ignored so the file stays forward compatible.
+// comments, and quoted or bare values. Only template, theme, diagram and bundle
+// are understood; unknown keys are ignored so the file stays forward compatible.
 package config
 
 import (
@@ -19,6 +19,10 @@ type Config struct {
 	Template string
 	Theme    string
 	Diagram  string
+
+	// Bundle keeps folder previews as one bundled HTML page. It defaults to
+	// true; "bundle = false" restores one page per document.
+	Bundle bool
 }
 
 // Load reads the first config file that exists and returns its parsed content
@@ -80,7 +84,7 @@ func candidates() []string {
 // headers are skipped (keys always stay top-level), and malformed lines are
 // reported with their line number.
 func Parse(data []byte) (Config, error) {
-	var cfg Config
+	cfg := Config{Bundle: true}
 	data = []byte(strings.TrimPrefix(string(data), "\ufeff"))
 	for i, raw := range strings.Split(string(data), "\n") {
 		line := strings.TrimSpace(stripComment(raw))
@@ -106,6 +110,8 @@ func Parse(data []byte) (Config, error) {
 			cfg.Theme = value
 		case "diagram":
 			cfg.Diagram = value
+		case "bundle":
+			cfg.Bundle = truthy(value)
 		}
 	}
 	return cfg, nil
@@ -162,4 +168,13 @@ func unquote(value string) (string, error) {
 		inner = strings.ReplaceAll(inner, `\\`, `\`)
 	}
 	return inner, nil
+}
+
+// truthy reports whether value means "on" in a config file.
+func truthy(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "0", "false", "no", "off", "disabled":
+		return false
+	}
+	return true
 }

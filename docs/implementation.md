@@ -9,7 +9,7 @@
 三件事：
 
 1. **HTML-only core**：Markdown、DBML 都能渲染成自包含单文件 HTML；CSS、图片、按需的 Mermaid 运行时都内联，`docs`/`catalog` 模板还内联 highlight.js。
-2. **`preview`**：一条命令把单个文件或整个文件夹渲染到固定缓存目录，并打开系统浏览器；支持 `--json` 与 `--no-open`，不启动 HTTP 服务。
+2. **`preview`**：一条命令把单个文件或整个文件夹渲染到固定缓存目录，并打开系统浏览器；文件夹默认合并成一个 HTML（`--no-bundle` 或配置 `bundle = false` 恢复逐页），支持 `--json` 与 `--no-open`，不启动 HTTP 服务。
 3. **md2x skill**：`skills/md2x/SKILL.md`，让 AI 客户端把「预览这个文件/文件夹」翻译成 CLI 调用；可用 `md2x skill install` 安装。
 
 不包含：Tauri GUI、`serve`/SSE/token、MCP server、Word/PDF 转换、编辑器式 Web UI。Rust/Tauri 代码已从 `main` 删除，归档在 tag `archive/rust-v1.6.0`。
@@ -30,7 +30,7 @@ internal/render/
   toc.go                       标题 id 与扁平目录
   types.go                     Options / Result
 internal/config/
-  config.go                    ~/.config/md2x/config.toml（template / theme / diagram 默认值）
+  config.go                    ~/.config/md2x/config.toml（template / theme / diagram / bundle 默认值）
 internal/dbml/
   markdown.go                  DBML → 数据字典式 Markdown（聚合用）
   model.go                     Schema / Table / Column / Ref / Enum / Group
@@ -70,7 +70,8 @@ md2x preview docs/ --json --no-open
 ```
 
 - 单文件输出：`<cache>/<name>-<hash>/<file>.md.html`。
-- 文件夹输出：`<cache>/<name>-<hash>/index.html`，递归渲染 `.md`、`.markdown`、`.dbml`，跳过 `.git`、`node_modules`、`dist`、`build`、`target`、`.gocache` 等目录。
+- 文件夹默认单文件：复用下面的聚合链路，只写一个 `<cache>/<name>-<hash>/index.html`（`kind:"bundle"`，带 `docs`/`bytes`）；`--no-bundle` 或配置 `bundle = false` 才回到逐页输出。
+- 逐页输出：`<cache>/<name>-<hash>/<file>.md.html` 加 `index.html` 索引，递归渲染 `.md`、`.markdown`、`.dbml`，跳过 `.git`、`node_modules`、`dist`、`build`、`target`、`.gocache` 等目录。
 - 首页：文件夹根部有 `README.md`（大小写不敏感）时，它的渲染结果同时写成 `index.html`，`README.md.html` 仍然保留；没有 README 时 `index.html` 是文件索引页。
 - 缓存路径对同一个输入是固定的，刷新浏览器标签页即可看到最新结果；每次运行会重建该目录，避免已删除文件残留。
 - 缓存优先用 `os.UserCacheDir()`（macOS 为 `~/Library/Caches/md2x/preview`），不可写时回退 `os.TempDir()`；可用 `MD2X_CACHE_DIR` 指定。
@@ -78,8 +79,10 @@ md2x preview docs/ --json --no-open
 - 默认打开系统浏览器：macOS `open`、Linux `xdg-open`、Windows `rundll32 url.dll,FileProtocolHandler`。`--no-open` 只渲染并打印路径。
 
 ```json
-{"ok":true,"command":"preview","kind":"folder","input":"/abs/docs","root":"/abs/cache/docs-hash","output":"/abs/cache/docs-hash/index.html","opened":false,"pages":[{"input":"/abs/docs/a.md","output":"/abs/cache/docs-hash/a.md.html","rel":"a.md","title":"A","kind":"markdown","bytes":12345}],"warnings":[]}
+{"ok":true,"command":"preview","kind":"bundle","input":"/abs/docs","root":"/abs/cache/docs-hash","output":"/abs/cache/docs-hash/index.html","opened":false,"docs":10,"bytes":1234567,"pages":[],"warnings":[]}
 ```
+
+`--no-bundle` 时 `kind` 为 `folder`，并返回逐页的 `pages`。
 
 ### 文件夹聚合（render <dir>）
 
@@ -92,6 +95,8 @@ md2x preview docs/ --json --no-open
 - 图片内联、Mermaid 运行时只注入一次；`--full-width`、`--theme`、`--var` 与单文件一致。
 - 默认模板为 `catalog`；未设置模板时聚合也会选它，保证有「目录文件 / 章节目录」侧栏。
 - JSON 用 `kind:"bundle"`，附带 `docs` 篇数。
+
+`preview <dir>` 默认复用这条聚合链路，只在缓存目录写一个 `index.html`；`--no-bundle` 或配置 `bundle = false` 时回到逐页渲染 + 文件索引（`kind:"folder"`）。
 
 ### 默认值（config.toml）
 
@@ -107,7 +112,7 @@ template = "catalog"
 theme = "light"
 ```
 
-只解析顶层 `key = "value"`（支持注释、单双引号、裸值），只认 `template` / `theme` / `diagram`，未知键忽略。命令行参数优先于配置；配置里的非法 theme/diagram 会在启动时报错。实现见 `internal/config/config.go`。
+只解析顶层 `key = "value"`（支持注释、单双引号、裸值），只认 `template` / `theme` / `diagram` / `bundle`，未知键忽略。命令行参数优先于配置；配置里的非法 theme/diagram 会在启动时报错。实现见 `internal/config/config.go`。
 
 ### templates / version / skill
 

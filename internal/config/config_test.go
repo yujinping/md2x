@@ -24,6 +24,29 @@ unknown = "ignored"
 	}
 }
 
+func TestParseBundle(t *testing.T) {
+	cfg, err := Parse([]byte("template = catalog\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Bundle {
+		t.Fatal("bundle should default to true")
+	}
+	for _, input := range []string{"bundle = false", "bundle = off", "bundle = 0", "bundle = no"} {
+		cfg, err := Parse([]byte(input + "\n"))
+		if err != nil {
+			t.Fatalf("%s: %v", input, err)
+		}
+		if cfg.Bundle {
+			t.Fatalf("%s: bundle stayed true", input)
+		}
+	}
+	cfg, err = Parse([]byte("bundle = true\n"))
+	if err != nil || !cfg.Bundle {
+		t.Fatalf("bundle = true: %+v %v", cfg, err)
+	}
+}
+
 func TestParseBareAndComments(t *testing.T) {
 	cfg, err := Parse([]byte("template = catalog # comment\ntheme = dark\n"))
 	if err != nil {

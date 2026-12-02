@@ -32,6 +32,9 @@ type Options struct {
 	FullWidth bool
 	Title     string
 	Diagram   string
+	// Bundle renders a whole directory as one aggregated HTML page instead of
+	// one page per document. Directories only; a single file ignores it.
+	Bundle bool
 }
 
 // Page is one rendered source file.
@@ -51,11 +54,13 @@ type Page struct {
 
 // Result describes a completed preview.
 type Result struct {
-	Kind     string   `json:"kind"` // file | folder
+	Kind     string   `json:"kind"` // file | folder | bundle
 	Input    string   `json:"input"`
 	Root     string   `json:"root"`
 	Output   string   `json:"output"`
 	Opened   bool     `json:"opened"`
+	Docs     int      `json:"docs,omitempty"`  // bundle: documents merged
+	Bytes    int      `json:"bytes,omitempty"` // bundle: HTML size
 	Pages    []Page   `json:"pages"`
 	Warnings []string `json:"warnings"`
 }
@@ -113,6 +118,27 @@ func Run(path string, opts Options) (*Result, error) {
 		}
 		res.Pages = pages
 		res.Output = page.Output
+	} else if opts.Bundle {
+		bundle, err := render.Aggregate(abs, render.AggregateOptions{
+			Template:  opts.Template,
+			Theme:     opts.Theme,
+			Vars:      opts.Vars,
+			FullWidth: opts.FullWidth,
+			Title:     opts.Title,
+			Diagram:   opts.Diagram,
+		})
+		if err != nil {
+			return nil, err
+		}
+		res.Kind = "bundle"
+		res.Docs = bundle.Docs
+		res.Bytes = len(bundle.HTML)
+		res.Warnings = append(res.Warnings, bundle.Warnings...)
+		res.Pages = []Page{}
+		res.Output = filepath.Join(target, "index.html")
+		if err := writeFile(res.Output, bundle.HTML); err != nil {
+			return nil, err
+		}
 	} else {
 		res.Kind = "folder"
 		pages, warnings, err := renderFolder(abs, target, opts)

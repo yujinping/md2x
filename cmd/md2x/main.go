@@ -458,6 +458,8 @@ func cmdPreview(args []string) int {
 		fullWidth bool
 		jsonMode  bool
 		noOpen    bool
+		bundle    bool
+		noBundle  bool
 		vars      kvFlag
 	)
 	fs.StringVar(&theme, "theme", "auto", "auto, light or dark")
@@ -467,13 +469,15 @@ func cmdPreview(args []string) int {
 	fs.BoolVar(&fullWidth, "full-width", false, "remove the reading-width cap")
 	fs.BoolVar(&jsonMode, "json", false, "print one JSON object")
 	fs.BoolVar(&noOpen, "no-open", false, "do not launch the browser")
+	fs.BoolVar(&bundle, "bundle", true, "merge a folder into one HTML page (default: config or true)")
+	fs.BoolVar(&noBundle, "no-bundle", false, "render one HTML page per file instead of one bundle")
 	fs.Var(&vars, "var", "template CSS variable override, key=value (repeatable)")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, `Usage: md2x preview <file|dir> [flags]
 
 Renders into a stable cache directory and opens the result in the browser.
-A directory gets a static index.html listing every .md and .dbml page, or the
-rendered README.md when one sits at the directory root.
+A directory is merged into one self-contained index.html by default; pass
+--no-bundle (or set bundle = false in the config) for one page per document.
 
 Flags:
       --theme <name>    auto (default), light, dark
@@ -482,6 +486,7 @@ Flags:
       --title <text>    override the folder homepage / page title
       --full-width      remove the reading-width cap
       --var key=value   template CSS variable override (repeatable)
+      --no-bundle       one page per document instead of one bundled page
       --no-open         render only; print the output path
       --json            print one JSON object (paths, pages, warnings)
 
@@ -505,6 +510,14 @@ Defaults for --template/--theme come from ~/.config/md2x/config.toml; flags win.
 	if err != nil {
 		return flagError("preview", jsonMode, err)
 	}
+	if !flagWasSet(fs, "bundle") && !noBundle {
+		cfg, _, err := config.Load()
+		if err != nil {
+			return fail("preview", jsonMode, err)
+		}
+		bundle = cfg.Bundle
+	}
+	bundle = bundle && !noBundle
 	res, err := preview.Run(positional[0], preview.Options{
 		Open:      !noOpen,
 		Theme:     theme,
@@ -513,12 +526,13 @@ Defaults for --template/--theme come from ~/.config/md2x/config.toml; flags win.
 		FullWidth: fullWidth,
 		Title:     title,
 		Diagram:   diagram,
+		Bundle:    bundle,
 	})
 	if err != nil {
 		return fail("preview", jsonMode, err)
 	}
 	if jsonMode {
-		emitJSON(map[string]any{
+		payload := map[string]any{
 			"ok":       true,
 			"command":  "preview",
 			"kind":     res.Kind,
@@ -528,7 +542,12 @@ Defaults for --template/--theme come from ~/.config/md2x/config.toml; flags win.
 			"opened":   res.Opened,
 			"pages":    res.Pages,
 			"warnings": nonNil(res.Warnings),
-		})
+		}
+		if res.Kind == "bundle" {
+			payload["docs"] = res.Docs
+			payload["bytes"] = res.Bytes
+		}
+		emitJSON(payload)
 		return 0
 	}
 	fmt.Println(res.Output)

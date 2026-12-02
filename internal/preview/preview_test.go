@@ -88,6 +88,47 @@ func TestRunFolder(t *testing.T) {
 	}
 }
 
+func TestRunFolderBundle(t *testing.T) {
+	t.Setenv("MD2X_CACHE_DIR", t.TempDir())
+	root := t.TempDir()
+	writeTestFile(t, filepath.Join(root, "README.md"), "# Home\n\n[a](a.md)\n")
+	writeTestFile(t, filepath.Join(root, "a.md"), "# Alpha\n")
+	writeTestFile(t, filepath.Join(root, "sub", "b.md"), "# Beta\n")
+
+	res, err := Run(root, Options{Bundle: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Kind != "bundle" {
+		t.Fatalf("kind = %q, want bundle", res.Kind)
+	}
+	if res.Docs != 3 {
+		t.Fatalf("docs = %d, want 3", res.Docs)
+	}
+	if len(res.Pages) != 0 {
+		t.Fatalf("pages = %d, want none in bundle mode", len(res.Pages))
+	}
+	if filepath.Base(res.Output) != "index.html" {
+		t.Fatalf("output = %q, want index.html", res.Output)
+	}
+	entries, err := os.ReadDir(res.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "index.html" {
+		t.Fatalf("cache dir = %v, want only index.html", entries)
+	}
+	data, err := os.ReadFile(res.Output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Alpha", "Beta", "doc-section"} {
+		if !strings.Contains(string(data), want) {
+			t.Fatalf("bundle missing %q", want)
+		}
+	}
+}
+
 func TestRunFolderWithoutReadmeUsesIndex(t *testing.T) {
 	t.Setenv("MD2X_CACHE_DIR", t.TempDir())
 	root := t.TempDir()

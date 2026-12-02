@@ -37,7 +37,8 @@ DSH Web 会给每个 shell 会话注入 `DSH_WEB_URL`。先判断：
 | 用户意图 | 命令 |
 | --- | --- |
 | 预览一个 `.md` / `.markdown` / `.dbml` | `md2x preview <file> --json --no-open` |
-| 预览一个文件夹 | `md2x preview <dir> --json --no-open` |
+| 预览一个文件夹 | `md2x preview <dir> --json --no-open`（默认合成一个 HTML） |
+| 逐页预览文件夹 | 追加 `--no-bundle` |
 | 生成最终 HTML 文件 | `md2x render <file> --json` |
 | 指定输出路径 | `md2x render <file> -o <out.html> --json` |
 | 整个文件夹合并成单个 HTML | `md2x render <dir> -o <out.html> --json` |
@@ -53,9 +54,10 @@ DSH Web 会给每个 shell 会话注入 `DSH_WEB_URL`。先判断：
 - 预览默认会打开浏览器。自动化、CI、检测到 `DSH_WEB_URL` 或用户只要路径时加 `--no-open`；DSH Web 里再按上一节用 `present` 交付。
 - 交付给 DSH Web 时一次只 `present` 少数几个入口文件（如 `index.html` 或聚合后的单文件），不要逐个交付整个文件夹。
 - 不要在预览后重复 `render`；预览输出本身就是可交付的 HTML。
-- 输入是文件夹时，md2x 会递归渲染 `.md`、`.markdown`、`.dbml`，跳过 `.git`、`node_modules`、`dist`、`build` 等目录；根部有 `README.md` 时它就是首页，内容同时写成 `index.html`，否则 `index.html` 是文件索引页。
-- 单文件输出形如 `a.md.html`、`schema.dbml.html`；文件夹内所有页面用同样的后缀，`.md` / `.dbml` 相对链接会被自动改写，点击可跳转。
-- 用户说「发给别人只要一个文件」「把整个目录合成一个 HTML」时，用 `md2x render <dir> -o <out.html>` 聚合：目录、章节锚点、跨文档链接、DBML 数据字典、图片与 Mermaid 都在这一个文件里，默认输出 `<dir>.html`。
+- 输入是文件夹时默认**单文件模式**：递归收集 `.md`、`.markdown`、`.dbml`（跳过 `.git`、`node_modules`、`dist`、`build`、`vendor` 等），合成一个 `index.html`，`kind` 为 `bundle`，带侧栏文档目录、章节锚点、跨文档链接与 DBML 数据字典。这是默认行为，不需要用户额外要求，也不要再问「要不要合成一个文件」。
+- 用户明确要「每个文件一个页面 / 文件索引」或需要逐页链接时，才加 `--no-bundle`（`kind` 回到 `folder`，根部 `README.md` 作为首页）；也可在 `~/.config/md2x/config.toml` 写 `bundle = false` 把默认改回逐页，命令行 `--bundle` / `--no-bundle` 始终优先。
+- 单文件输出形如 `a.md.html`、`schema.dbml.html`；逐页模式下文件夹内所有页面用同样的后缀，`.md` / `.dbml` 相对链接会被自动改写，点击可跳转。
+- 用户说「发给别人只要一个文件」「把整个目录合成一个 HTML」时，`md2x preview <dir>` 已经默认满足；要落在指定路径就再用 `md2x render <dir> -o <out.html>`（`kind:"bundle"`，默认输出 `<dir>.html`）。
 - 图表默认 `--diagram auto`：flowchart/graph 在 PATH 有 `d2` 时自动转 D2 渲染；其余 Mermaid 用本机 Chrome 烘成静态 SVG；工具缺失或渲染失败自动回退 Mermaid 运行时。`--diagram mermaid` 可强制保留运行时，`svg` 强制烘焙（不转 D2）。
 - **D2 是外部 CLI，不随 md2x 安装**（md2x 不链接 d2lib）。需要 D2 布局时先 `brew install d2`，或从 https://github.com/d2lang/d2/releases 下载二进制放进 PATH；`MD2X_D2` 可指定路径。实测 v0.10.1。没有 d2 时 flowchart 仍会用 Chrome 烘焙成 Mermaid SVG。
 
@@ -63,13 +65,22 @@ DSH Web 会给每个 shell 会话注入 `DSH_WEB_URL`。先判断：
 
 ### preview
 
+文件夹预览默认输出一个聚合页：
+
+```json
+{"ok":true,"command":"preview","kind":"bundle","input":"/abs/docs","root":"/Users/me/Library/Caches/md2x/preview/docs-1a2b3c4d5e","output":"/Users/me/Library/Caches/md2x/preview/docs-1a2b3c4d5e/index.html","opened":false,"docs":10,"bytes":1234567,"pages":[],"warnings":[]}
+```
+
+`--no-bundle` 时回到逐页模式：
+
 ```json
 {"ok":true,"command":"preview","kind":"folder","input":"/abs/docs","root":"/Users/me/Library/Caches/md2x/preview/docs-1a2b3c4d5e","output":"/Users/me/Library/Caches/md2x/preview/docs-1a2b3c4d5e/index.html","opened":false,"pages":[{"input":"/abs/docs/a.md","output":"/abs/.../a.md.html","rel":"a.md","title":"A","kind":"markdown","bytes":12345}],"warnings":[]}
 ```
 
-- `kind`：`file` 或 `folder`。
-- `output`：要打开/返回给用户的绝对路径。
-- `pages`：每个源文件对应的 HTML。
+- `kind`：`file`、`folder` 或 `bundle`（文件夹默认）。
+- `output`：要打开/返回给用户的绝对路径；bundle 模式下就是唯一产物。
+- `docs` / `bytes`：bundle 模式的文档数与 HTML 字节数。
+- `pages`：仅逐页模式有意义。
 - `warnings`：单文件渲染失败、文件过大等；`ok` 仍可能为 true。
 
 ### render
