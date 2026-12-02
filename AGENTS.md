@@ -10,6 +10,7 @@ go test ./...                       # 单测
 go test -race -count=1 ./...        # CI 同款
 go vet ./... && gofmt -l internal cmd
 ./bin/md2x render <file|dir> -o out.html --json
+./bin/md2x pdf <file|dir> -o out.pdf --json   # 需本机 Chromium（Chrome/Edge/Brave），无降级
 ```
 
 CI 在 `.github/workflows/go.yml`：push 到任意分支跑 build/vet/race-test；推 `v*` tag 时五平台交叉编译并自动创建 GitHub Release（正文取 `.github/release-notes/<tag>.md`）。

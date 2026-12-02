@@ -2,7 +2,7 @@
 
 把 Markdown 和 DBML 渲染成**自包含单文件 HTML** 的本地 CLI。
 
-浏览器就是渲染器：不需要起端口、不需要 Web UI，也没有 PDF/Word 转换链路。输出可以直接发给别人、离线打开，或放进 git。
+浏览器就是渲染器：不需要起端口、不需要 Web UI。输出可以直接发给别人、离线打开，或放进 git；要 PDF 时 `md2x pdf` 让本机 Chromium 按同一份 HTML 打印，版式、彩色 emoji、目录跳转都不变。
 
 > 这是 Go 重写版。Rust/Tauri 1.6.0 的实现已归档在 tag `archive/rust-v1.6.0`，不再参与构建。
 
@@ -11,6 +11,7 @@
 - **Markdown**：GFM、表格、任务列表、脚注、标题自动 id、中文强调修正、代码高亮（`docs` 模板）、本地图片内联。
 - **DBML**：解析 Table / Column / Ref / Enum / TableGroup / Note / indexes，生成交互式关系图 + 数据字典。
 - **Mermaid / D2 图表**：默认在构建期把图烘成静态 SVG（本机 Chrome）；flowchart/graph 若检测到 `d2` CLI 会先转成 D2 渲染。失败才回退到 Mermaid 运行时，导出文件仍可独立打开。
+- **PDF**：`md2x pdf` 调用本机 Chromium（Chrome / Edge / Brave / Chromium）无头打印，保留彩色 emoji、页内目录可跳转、按 h1–h6 生成的 PDF 书签与无障碍标签；不依赖 Node、puppeteer、wkhtmltopdf。
 - **模板**：`sample`（阅读）、`docs`（侧边栏文档）、`catalog`（目录抽屉：目录文件 / 章节目录）、`paper`（打印），支持 `--var` 覆盖 CSS 变量。
 - **预览**：单个文件或整个文件夹渲染到稳定缓存路径，生成静态 `index.html`，不启动 HTTP 服务；文件夹根部的 `README.md` 直接作为首页。
 - **聚合**：整个文件夹合并成一个自包含 HTML，目录、章节锚点、跨文档链接、图片与 Mermaid 全在文件里；发给别人只需一个 HTML。
@@ -24,7 +25,7 @@
 
 - **Google Chrome / Chromium**：把 Mermaid 图在构建期渲染成静态 SVG（`MD2X_CHROME` 可指定路径）。
 - **d2**（`brew install d2`）：把 Mermaid `flowchart`/`graph` 自动转成 D2 再渲染（`MD2X_D2` 可指定路径）。
-- 无 CGO、无 Rust、无 Node、无 Chrome 依赖
+- 渲染不需要 CGO、Rust、Node；**导出 PDF 需要本机装一个 Chromium 系浏览器**（Safari / Firefox 无法无人值守打印，检测不到会直接报错，不做降级）
 
 ## 构建
 
@@ -58,6 +59,12 @@ md2x render docs/ -o docs.html --diagram svg
 # DBML -> 关系图 + 数据字典
 md2x render schema.dbml -o schema.html --theme light
 
+# PDF：本地 Chromium 无头打印，带书签 / 标签 / 页内目录跳转
+md2x pdf docs/implementation.md -o implementation.pdf
+md2x pdf docs/ -o docs.pdf --paper A4 --json
+md2x pdf README.md --paper A5 --landscape
+md2x pdf --check          # 只报告会用哪个浏览器
+
 # stdin
 cat README.md | md2x render - -o readme.html
 
@@ -87,6 +94,8 @@ bundle = true      # 文件夹预览默认合并成一个 HTML；false 恢复逐
 ```
 
 查找顺序：`$MD2X_CONFIG` → `$XDG_CONFIG_HOME/md2x/config.toml` → `~/.config/md2x/config.toml` → `os.UserConfigDir()/md2x/config.toml`（macOS 为 `~/Library/Application Support`）。只读取 `template`、`theme`、`diagram`、`bundle` 四个键；命令行参数始终优先。
+
+`theme` 只决定**首屏**：四个模板的顶部（`catalog` 是抽屉品牌行，其余是正文顶部的品牌行）都有一枚主题按钮，默认亮，点一下在亮 / 暗之间交替，选择记在 `localStorage["md2x.theme"]`，下次打开沿用。`auto` 不再跟随系统 `prefers-color-scheme`，避免同一份文档在不同机器上两副面孔；打印时工具区自动隐藏。
 
 ### 图表：Mermaid → 静态 SVG / D2
 
@@ -207,6 +216,7 @@ assets.go                 //go:embed 模板、静态资源、skill
 cmd/md2x/                 CLI：render / preview / templates / skill / version
 internal/render/          Markdown、模板、TOC、格式分发
 internal/dbml/            DBML 解析、布局、连线路由、页面渲染
+internal/pdf/             Chromium 探测、CDP 打印、书签修复
 internal/preview/         缓存目录、文件夹索引、打开浏览器
 skills/md2x/              Agent Skill
 templates/                内置模板与运行时资源
@@ -225,7 +235,7 @@ CI 见 [`.github/workflows/go.yml`](.github/workflows/go.yml)：在 Go/模板/sk
 
 ## 不包含
 
-- PDF / PNG / DOCX 转换：需要 PDF 时用浏览器「打印 → 另存为 PDF」。
+- PNG / DOCX 转换：PDF 走 `md2x pdf`，其余格式仍不在范围内。
 - Web UI、`serve`/SSE/token、MCP server：本版用 CLI + skill 覆盖调用面。
 - Rust/Tauri 代码：已从 main 移除，归档 tag 为 `archive/rust-v1.6.0`。
 

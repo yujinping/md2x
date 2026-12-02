@@ -23,6 +23,7 @@ const usageText = `md2x — Markdown / DBML to self-contained HTML
 
 Usage:
   md2x render <file|dir> [flags]
+  md2x pdf <file|dir> [flags]
   md2x preview <file|dir> [flags]
   md2x templates [--json]
   md2x skill <show|install> [flags]
@@ -35,6 +36,8 @@ Examples:
   md2x render README.md
   md2x render schema.dbml -o schema.html --theme dark
   md2x render docs/ -o docs.html
+  md2x pdf docs/ -o docs.pdf
+  md2x pdf README.md --paper A4 --json
   md2x preview docs/ --json --no-open
   md2x preview README.md
 `
@@ -51,6 +54,8 @@ func run(args []string) int {
 	switch args[0] {
 	case "render":
 		return cmdRender(args[1:])
+	case "pdf":
+		return cmdPDF(args[1:])
 	case "preview":
 		return cmdPreview(args[1:])
 	case "templates":

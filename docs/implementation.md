@@ -1,7 +1,7 @@
 # md2x：Go 实现说明
 
 > 状态：第一版可运行（2026-11-30，已合并到 `main`）
-> 范围：Markdown + DBML + Mermaid，HTML-only；不做 Word/PDF，不做 Web UI/MCP。
+> 范围：Markdown + DBML + Mermaid，HTML 为主产物；PDF 由 `md2x pdf` 调用本机 Chromium 打印，不做 Word，不做 Web UI/MCP。
 > Rust/Tauri 1.6.0 已归档在 tag `archive/rust-v1.6.0`；本文只记录 Go 版的**实际落地结果**与验收方式。
 
 ## 1. 这一版做了什么
@@ -12,7 +12,7 @@
 2. **`preview`**：一条命令把单个文件或整个文件夹渲染到固定缓存目录，并打开系统浏览器；文件夹默认合并成一个 HTML（`--no-bundle` 或配置 `bundle = false` 恢复逐页），支持 `--json` 与 `--no-open`，不启动 HTTP 服务。
 3. **md2x skill**：`skills/md2x/SKILL.md`，让 AI 客户端把「预览这个文件/文件夹」翻译成 CLI 调用；可用 `md2x skill install` 安装。
 
-不包含：Tauri GUI、`serve`/SSE/token、MCP server、Word/PDF 转换、编辑器式 Web UI。Rust/Tauri 代码已从 `main` 删除，归档在 tag `archive/rust-v1.6.0`。
+不包含：Tauri GUI、`serve`/SSE/token、MCP server、Word 转换、编辑器式 Web UI。PDF 由 v1.8.0 的 `md2x pdf` 覆盖（见 §3）。Rust/Tauri 代码已从 `main` 删除，归档在 tag `archive/rust-v1.6.0`。
 
 ## 2. 代码结构
 
@@ -100,6 +100,27 @@ md2x preview docs/ --json --no-open
 
 `preview <dir>` 默认复用这条聚合链路，只在缓存目录写一个 `index.html`；`--no-bundle` 或配置 `bundle = false` 时回到逐页渲染 + 文件索引（`kind:"folder"`）。
 
+### pdf
+
+```bash
+md2x pdf README.md                          # -> README.pdf
+md2x pdf docs/ -o docs.pdf                  # 文件夹聚合后打印一本书
+md2x pdf README.md --paper A5 --landscape --json
+md2x pdf README.md --no-outline --no-tagged
+md2x pdf --check                            # 只报告检测到的浏览器
+```
+
+复用 `render` 的全部渲染参数（`--template` / `--theme` / `--diagram` / `--title` / `--full-width` / `--var` / `--exclude` / `--type`），再把同一份 HTML 交给本机 Chromium 无头打印：
+
+```json
+{"ok":true,"command":"pdf","input":"/abs/a.md","output":"/abs/a.pdf","kind":"markdown","title":"A","bytes":1029660,"pages":9,"browser":"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome","paper":"210mm 297mm","outline":true,"tagged":true,"headings":16,"has_mermaid":false,"seconds":2.16,"warnings":[]}
+```
+
+- 浏览器按 `--chrome` → `MD2X_CHROME` → 平台常见安装路径 → `PATH` 顺序探测，只认 Chromium 系（Chrome / Edge / Brave / Chromium）；Safari、Firefox 没有可自动化的打印入口，检测不到直接返回 `1` 并给出安装提示，**没有降级路径**。
+- `--paper` 支持 `A3` / `A4` / `A5` / `B5` / `Letter` / `Legal` / `Tabloid` / `210x297`（毫米），默认 `A4`；`--landscape` 交换长宽。
+- `--no-outline` 关闭书签，`--no-tagged` 关闭无障碍标签；`--timeout` 默认 90 秒。
+- `-o -` 把 PDF 写到 stdout（不能配 `--json`）。
+
 ### 默认值（config.toml）
 
 `render` / `preview` 在未显式传 `--template` / `--theme` / `--diagram` 时读取：
@@ -146,6 +167,7 @@ md2x skill install --force    # 覆盖版本更新的本地副本
 - 代码高亮由模板决定：`docs`、`catalog` 模板自带 highlight.js + atom-one-dark；`sample`/`paper` 不注入高亮脚本，代码块保持等宽排版。
 - 模板里的 `{{TOC}}`、`{{TITLE}}` 等占位符会被替换；模板注释中提及占位符的整段注释会被删除，避免把目录注入 CSS 注释。
 - 全宽模式通过 `--full-width` 注入覆盖 CSS，隐藏 `docs`/`catalog` 模板的侧边栏并放开阅读宽度。
+- 四个内置模板各自内联一套「品牌行 + 主题按钮」：`catalog` 在抽屉品牌行，`sample`/`paper`/`docs` 在正文顶部（`docs` 在侧栏品牌行）。首屏主题优先取读者上一次的选择（`localStorage["md2x.theme"]`），其次才是 `--theme`/config 写的档位，最后落亮色；`auto` 不再读 `prefers-color-scheme`。按钮图标显示目标状态，`aria-pressed` 同步；打印时工具区隐藏。
 - `catalog` 模板的 `{{DOC_TREE}}` 由 preview 在全部页面渲染完后注入：按目录分组、当前页标 `aria-current`，路径相对于当前输出页计算，folder 首页打开的 `index.html` 与 `README.md.html` 同目录。`{{DOC_PATH}}` 是正文顶部的相对路径；单文件 render 时文件列表为空，模板自动切到章节目录。
 
 ### 图表（Mermaid / D2）
@@ -166,6 +188,17 @@ md2x skill install --force    # 覆盖版本更新的本地副本
 - 连线：正交折线 + 圆角；`>` 多对一、`<` 一对多、`-` 一对一、`<>` 多对多；端点 marker 用 `m-one` / `m-many`。
 - 页面：顶部统计、主题切换、关系图/数据字典 tabs、画布搜索/缩放/拖拽、字典搜索、索引与外向 Ref、枚举、解析 warnings。页面完全自包含，可离线打开。
 - 当前是 v1 布局：没有力导向、没有手工拖拽节点、没有导出 SVG/PNG；表很多时依赖画布缩放与搜索。
+
+### PDF
+
+`internal/pdf` 不引任何第三方包，只用 `os/exec` + `encoding/json` 讲 DevTools 协议：
+
+- **传输**：`--remote-debugging-pipe`（fd 3 读、fd 4 写，NUL 分隔 JSON），不占端口、不写 `/json/list`、进程退出管道即断，不会留下僵尸或锁住的 profile；
+- **打印**：`Page.printToPDF` + `printBackground` + `generateDocumentOutline` + `generateTaggedPDF` + `preferCSSPageSize`；
+- **纸张**：在 `</head>` 前追加一段 `#md2x-pdf-page` 的 `@page{size;margin}`，只影响打印，不改 HTML 产物；`preferCSSPageSize` 让这段 CSS 优先于协议里的 `paperWidth/Height`；
+- **就绪**：轮询 `document.readyState`、`document.fonts.status`、所有 `<img>.complete`、以及「每个 `.mermaid` 都有 `<svg>` 或 `data-processed`」，避免把未渲染的图表印成空白；超时只 warning 不中断；
+- **书签修复**：Chromium 在部分分页位置会把书签标题写两遍（`5. 构建与测试5. 构建与测试`）。`RepairOutlineTitles` 用文档里的 h1–h6 文本做白名单，把「正好是某个标题重复两次」的 `/Title` 改回一份；十六进制字符串用空白填充（PDF 忽略十六进制串里的空白），文件长度不变、xref 偏移不动；
+- **平台**：macOS 探测 `/Applications/{Google Chrome,Microsoft Edge,Brave Browser,Chromium}.app`，Windows 探测 `ProgramFiles` / `LocalAppData` 下的 Chrome/Edge/Brave，Linux 走 `PATH`；root 或容器里自动加 `--no-sandbox`（Linux 另加 `--disable-dev-shm-usage`）。
 
 ### Preview
 
@@ -228,4 +261,7 @@ CI：
 - [x] Mermaid 图在构建期烘焙为浅/深双主题 SVG（Chrome），flowchart 在有 `d2` 时转 D2；工具缺失时回退运行时且不中断导出。
 - [x] `md2x preview <file> --no-open` 输出路径可直接给浏览器。
 - [x] `skills/md2x/SKILL.md` 含 frontmatter、命令决策表、JSON 契约、排错。
+- [x] `md2x pdf a.md --json` 输出合法 JSON：`pages`、`browser`、`outline:true`、`tagged:true`，PDF 用 PDFKit 打开有 3 级书签、页码正确、内页链接可跳转。
+- [x] 无浏览器时 `md2x pdf` 返回 `1` 且错误里带安装提示；`--check` 只报告路径。
+- [x] `--paper A3 --landscape` 输出 1191×842 pt，`--no-outline` 的 PDF 没有 `/Outlines`，`-o -` 输出以 `%PDF-` 开头。
 - [x] Rust/Tauri 代码已移除；归档 tag `archive/rust-v1.6.0` 指向 1.6.0 的 main。

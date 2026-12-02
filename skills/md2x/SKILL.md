@@ -1,6 +1,6 @@
 ---
 name: md2x
-description: 用本地 md2x CLI 把 Markdown 或 DBML 渲染成自包含 HTML，并在系统浏览器或 DSH Web 侧边栏中预览单个文件或整个文件夹。当用户说「预览这个 md / 这个文件夹」「把 Markdown 转成 HTML」「渲染数据库 schema / DBML 图」「生成可交付的 HTML 文档」时使用。无需启动 Web 服务。
+description: 用本地 md2x CLI 把 Markdown 或 DBML 渲染成自包含 HTML，并在系统浏览器或 DSH Web 侧边栏中预览单个文件或整个文件夹；需要交付文件时用 `md2x pdf` 调本机 Chromium 打印成带书签的 PDF。当用户说「预览这个 md / 这个文件夹」「把 Markdown 转成 HTML」「导出 PDF / 带目录书签的 PDF」「渲染数据库 schema / DBML 图」「生成可交付的 HTML 文档」时使用。无需启动 Web 服务。
 ---
 
 # md2x
@@ -47,6 +47,10 @@ DSH Web 会给每个 shell 会话注入 `DSH_WEB_URL`。先判断：
 | 图表策略 | 追加 `--diagram auto\|d2\|svg\|mermaid` |
 | 换模板 | 追加 `--template docs`、`--template catalog` 或 `--template paper` |
 | 看内置模板 | `md2x templates --json` |
+| 导出 PDF（带书签/标签/目录跳转） | `md2x pdf <file> -o <out.pdf> --json` |
+| 整个文件夹导出一本 PDF | `md2x pdf <dir> -o <out.pdf> --json` |
+| 改纸张 / 横向 | 追加 `--paper A4\|A3\|A5\|Letter\|210x297`、`--landscape` |
+| 确认本机有没有可用浏览器 | `md2x pdf --check --json` |
 | 安装本 skill | `md2x skill install` |
 
 规则：
@@ -55,6 +59,7 @@ DSH Web 会给每个 shell 会话注入 `DSH_WEB_URL`。先判断：
 - 预览默认会打开浏览器。自动化、CI、检测到 `DSH_WEB_URL` 或用户只要路径时加 `--no-open`；DSH Web 里再按上一节用 `present` 交付。
 - 交付给 DSH Web 时一次只 `present` 少数几个入口文件（如 `index.html` 或聚合后的单文件），不要逐个交付整个文件夹。
 - 不要在预览后重复 `render`；预览输出本身就是可交付的 HTML。
+- 用户要 PDF 时直接跑 `md2x pdf`：它会复用同一份 HTML 打印，书签由 h1–h6 生成，彩色 emoji 与页内目录跳转都保留。**本机没有 Chrome/Edge/Brave/Chromium 时命令会返回 `1`**——如实转述错误并请用户装一个 Chromium 系浏览器，不要改用「让用户自己 Cmd+P」或建议装 puppeteer/wkhtmltopdf。
 - 用户说「排除 xxx」「别把 yyy 渲染进去」「忽略 zzz 目录」时，直接追加 `--exclude xxx`（`render <dir>` 和 `preview <dir>` 都支持，可重复），不要追问。规则：相对输入目录的路径，如 `--exclude drafts/`、`--exclude sub/old.md`；不带斜杠时按文件名/目录名匹配任意层级（`--exclude CHANGELOG.md`）；支持通配符（`--exclude '*.dbml'`、`--exclude 'drafts/*.md'`）；命中目录会连同整棵子树一起跳过。
 - 输入是文件夹时默认**单文件模式**：递归收集 `.md`、`.markdown`、`.dbml`（跳过 `.git`、`node_modules`、`dist`、`build`、`vendor` 等），合成一个 `index.html`，`kind` 为 `bundle`，带侧栏文档目录、章节锚点、跨文档链接与 DBML 数据字典。这是默认行为，不需要用户额外要求，也不要再问「要不要合成一个文件」。
 - 用户明确要「每个文件一个页面 / 文件索引」或需要逐页链接时，才加 `--no-bundle`（`kind` 回到 `folder`，根部 `README.md` 作为首页）；也可在 `~/.config/md2x/config.toml` 写 `bundle = false` 把默认改回逐页，命令行 `--bundle` / `--no-bundle` 始终优先。
@@ -117,7 +122,8 @@ DBML 结果用 `kind:"dbml"`、`tables`、`refs` 代替 `headings`/`has_mermaid`
 ## 能力边界
 
 - 支持：Markdown（GFM、表格、任务列表、脚注、本地图片内联、Mermaid 客户端渲染；`docs` 模板带代码高亮）、DBML（表/字段/索引/Ref/Enum/TableGroup，交互式关系图 + 数据字典）。
-- 不支持：Word/PDF 转换。需要 PDF 时让用户在浏览器里「打印 → 另存为 PDF」。
+- 支持 PDF：`md2x pdf` 用本机 Chromium 无头打印，保留版式、彩色 emoji、页内目录链接、按标题生成的 PDF 书签与无障碍标签。
+- 不支持：Word 转换。PDF 不依赖 Node / puppeteer / wkhtmltopdf，但**必须**本机有 Chromium 系浏览器。
 - 模板：`sample`（默认，阅读版式）、`docs`（侧边栏文档）、`catalog`（目录抽屉：目录文件 / 章节目录，可收起）、`paper`（论文/打印）。
 - 本机默认值可写在 `~/.config/md2x/config.toml`（`template = "catalog"`、`theme = "dark"`），不传对应参数时生效；命令行参数优先。
 - Mermaid 图表默认在构建期烘成静态 SVG（浅/深两套），离线可用；没有工具时才回退运行时（约 3.5 MB）。flowchart 有 `d2` CLI 时优先转 D2。
