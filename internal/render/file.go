@@ -43,8 +43,16 @@ func DBML(src []byte, name string, opts Options) (*Result, error) {
 		return nil, err
 	}
 	stats := out.Stats
+	// The schema page has no prose to quote, so the description states what the
+	// page holds instead.
+	desc := ""
+	if stats.Tables > 0 {
+		desc = fmt.Sprintf("从 DBML 生成的数据库结构页：%d 张表、%d 个字段、%d 条关系，附交互式关系图与数据字典。",
+			stats.Tables, stats.Columns, stats.Refs)
+	}
+	page := InjectHeadMeta(string(out.HTML), out.Title, desc)
 	return &Result{
-		HTML:     out.HTML,
+		HTML:     []byte(page),
 		Title:    out.Title,
 		Kind:     "dbml",
 		Warnings: out.Warnings,

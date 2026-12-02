@@ -175,7 +175,9 @@ func Run(path string, opts Options) (*Result, error) {
 			if title == "" {
 				title = filepath.Base(abs)
 			}
-			if err := writeFile(res.Output, []byte(folderIndex(title, abs, pages, warnings))); err != nil {
+			index := render.InjectHeadMeta(folderIndex(title, abs, pages, warnings), title,
+				fmt.Sprintf("%s 的本地目录页：%d 个页面，由 md2x preview 生成。", title, len(pages)))
+			if err := writeFile(res.Output, []byte(index)); err != nil {
 				return nil, err
 			}
 		}

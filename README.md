@@ -15,6 +15,7 @@
 - **模板**：`sample`（阅读）、`docs`（侧边栏文档）、`catalog`（目录抽屉：目录文件 / 章节目录）、`paper`（打印），支持 `--var` 覆盖 CSS 变量。
 - **预览**：单个文件或整个文件夹渲染到稳定缓存路径，生成静态 `index.html`，不启动 HTTP 服务；文件夹根部的 `README.md` 直接作为首页。
 - **聚合**：整个文件夹合并成一个自包含 HTML，目录、章节锚点、跨文档链接、图片与 Mermaid 全在文件里；发给别人只需一个 HTML。
+- **SEO 元信息**：导出页的 `<head>` 自带 `generator`（md2x 版本）、按正文首段生成的 `description`、`keywords`、OG 标题与描述，以及指向仓库的 `rel="help"` 链接；页面发布出去也能被搜到、能回指项目。模板自带的同名标签不会被覆盖。
 - **AI 友好**：`--json` 单行输出、稳定退出码、[`skills/mdx`](skills/mdx/SKILL.md) 技能（调用名 `/mdx`）。
 
 ## 系统要求

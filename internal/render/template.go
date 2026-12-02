@@ -248,6 +248,10 @@ func FillTemplate(t *Template, body string, opts TemplateOptions) (string, error
 
 	out = strings.ReplaceAll(out, "{{BODY}}", body)
 
+	// Head metadata goes in last, once the body is known: the description quotes
+	// the first prose of the page itself.
+	out = InjectHeadMeta(out, opts.Title, excerpt(body, metaDescRunes))
+
 	if opts.HasMermaid {
 		out = injectBeforeBodyEnd(out, mermaidBlock(opts.MermaidJS, opts.MermaidELK))
 	}
