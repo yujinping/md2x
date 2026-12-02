@@ -216,6 +216,7 @@ func FillTemplate(t *Template, body string, opts TemplateOptions) (string, error
 
 	replacer := strings.NewReplacer(
 		"{{TITLE}}", title,
+		"{{VERSION}}", html.EscapeString(md2x.Version),
 		"{{DOC_PATH}}", html.EscapeString(opts.DocPath),
 		"{{GITHUB_MD_CSS}}", githubCSS,
 		"{{ATOM_ONE_DARK_CSS}}", atomCSS,

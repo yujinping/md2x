@@ -166,9 +166,10 @@ md2x skill install --force    # 覆盖版本更新的本地副本
 - 本地图片按扩展名读取并转成 `data:<mime>;base64`，单张上限 25MB；缺失图片产生 warning。这样 HTML 可以单独发给别人。
 - 只有检测到 ` ```mermaid ` 代码块时才内联 gzip 解压后的 Mermaid 运行时；普通文档不会平白多 3.5MB。Mermaid 在浏览器里渲染，不依赖 Chrome/CDP。
 - 代码高亮由模板决定：`docs`、`catalog` 模板自带 highlight.js + atom-one-dark；`sample`/`paper` 不注入高亮脚本，代码块保持等宽排版。
-- 模板里的 `{{TOC}}`、`{{TITLE}}` 等占位符会被替换；模板注释中提及占位符的整段注释会被删除，避免把目录注入 CSS 注释。
+- 模板里的 `{{TOC}}`、`{{TITLE}}`、`{{VERSION}}` 等占位符会被替换；`{{VERSION}}` 取构建时的 `md2x.Version`，供模板显示「渲染此页的 CLI 版本」。模板注释中提及占位符的整段注释会被删除，避免把目录注入 CSS 注释。
 - 全宽模式通过 `--full-width` 注入覆盖 CSS，隐藏 `docs`/`catalog` 模板的侧边栏并放开阅读宽度。
 - 四个内置模板各自内联一套「品牌行 + 主题按钮」：`catalog` 在抽屉品牌行，`sample`/`paper`/`docs` 在正文顶部（`docs` 在侧栏品牌行）。首屏主题优先取读者上一次的选择（`localStorage["md2x.theme"]`），其次才是 `--theme`/config 写的档位，最后落亮色；`auto` 不再读 `prefers-color-scheme`。按钮图标显示目标状态，`aria-pressed` 同步；打印时工具区隐藏。
+- `catalog` 的主体工具区在主题按钮右侧还有一枚设置齿轮：点开是下拉菜单（`role="menu"`），目前一项带信息图标的「关于 md2x」；菜单项打开原生 `<dialog>` 的关于对话框（`showModal`，Esc / 点遮罩 / 唯一的「确定」按钮都能关）。对话框内容：目录册卡片图章、md2x 一句话定位、渲染该页的 CLI 版本（`{{VERSION}}`，取构建时 `md2x.Version`）、带 GitHub 图标的仓库链接行（等宽字体显示仓库路径）。菜单支持 ↓/↑ 键盘导航、点外部与 Esc 收起，抽屉收起时一并收起，打印时隐藏；所有图标均为内联 SVG，描边风格与主题切换、设置按钮一致。
 - `catalog` 模板的 `{{DOC_TREE}}` 由 preview 在全部页面渲染完后注入：按目录分组、当前页标 `aria-current`，路径相对于当前输出页计算，folder 首页打开的 `index.html` 与 `README.md.html` 同目录。`{{DOC_PATH}}` 是正文顶部的相对路径；单文件 render 时文件列表为空，模板自动切到章节目录。
 
 ### 图表（Mermaid / D2）

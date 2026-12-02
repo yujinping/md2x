@@ -4,6 +4,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	md2x "github.com/yujinping/md2x"
 )
 
 func TestMarkdownBaseline(t *testing.T) {
@@ -73,6 +75,20 @@ func TestTemplatesRender(t *testing.T) {
 		if tpl.Meta.Name == "" {
 			t.Errorf("%s: empty template metadata", id)
 		}
+	}
+}
+
+func TestCatalogShowsRendererVersion(t *testing.T) {
+	res, err := Markdown([]byte("# Hi\n\nHello **world**.\n"), "x.md", Options{Template: "catalog"})
+	if err != nil {
+		t.Fatalf("catalog render: %v", err)
+	}
+	html := string(res.HTML)
+	if strings.Contains(html, "{{VERSION}}") {
+		t.Error("unfilled template placeholder {{VERSION}} remains")
+	}
+	if !strings.Contains(html, "v"+md2x.Version) {
+		t.Errorf("renderer version v%s missing from catalog", md2x.Version)
 	}
 }
 
