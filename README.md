@@ -15,7 +15,7 @@
 - **模板**：`sample`（阅读）、`docs`（侧边栏文档）、`catalog`（目录抽屉：目录文件 / 章节目录）、`paper`（打印），支持 `--var` 覆盖 CSS 变量。
 - **预览**：单个文件或整个文件夹渲染到稳定缓存路径，生成静态 `index.html`，不启动 HTTP 服务；文件夹根部的 `README.md` 直接作为首页。
 - **聚合**：整个文件夹合并成一个自包含 HTML，目录、章节锚点、跨文档链接、图片与 Mermaid 全在文件里；发给别人只需一个 HTML。
-- **AI 友好**：`--json` 单行输出、稳定退出码、[`skills/md2x`](skills/md2x/SKILL.md) 技能。
+- **AI 友好**：`--json` 单行输出、稳定退出码、[`skills/mdx`](skills/mdx/SKILL.md) 技能（调用名 `/mdx`）。
 
 ## 系统要求
 
@@ -220,7 +220,7 @@ internal/render/          Markdown、模板、TOC、格式分发
 internal/dbml/            DBML 解析、布局、连线路由、页面渲染
 internal/pdf/             Chromium 探测、CDP 打印、书签修复
 internal/preview/         缓存目录、文件夹索引、打开浏览器
-skills/md2x/              Agent Skill
+skills/mdx/                Agent Skill
 templates/                内置模板与运行时资源
 docs/implementation.md    实现说明与验收记录
 ```

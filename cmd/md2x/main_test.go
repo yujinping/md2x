@@ -270,11 +270,11 @@ func TestDefaultBundleOutput(t *testing.T) {
 
 func TestInstallSkillProtectsNewerCopy(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "md2x", "SKILL.md")
+	path := filepath.Join(dir, "mdx", "SKILL.md")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	newer := "---\nname: md2x\ndescription: hand edited\nmetadata:\n  version: \"9.9.9\"\n---\n"
+	newer := "---\nname: mdx\ndescription: hand edited\nmetadata:\n  version: \"9.9.9\"\n---\n"
 	if err := os.WriteFile(path, []byte(newer), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -296,7 +296,7 @@ func TestInstallSkillProtectsNewerCopy(t *testing.T) {
 	if v := skill.VersionOf(data); v != md2x.Version {
 		t.Fatalf("installed skill version = %q, want %q", v, md2x.Version)
 	}
-	if !strings.Contains(string(data), "name: md2x") {
+	if !strings.Contains(string(data), "name: mdx") {
 		t.Fatalf("installed skill looks wrong:\n%s", data)
 	}
 }

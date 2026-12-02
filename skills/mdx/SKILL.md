@@ -1,11 +1,11 @@
 ---
-name: md2x
-description: 用本地 md2x CLI 把 Markdown 或 DBML 渲染成自包含 HTML，并在系统浏览器或 DSH Web 侧边栏中预览单个文件或整个文件夹；需要交付文件时用 `md2x pdf` 调本机 Chromium 打印成带书签的 PDF。当用户说「预览这个 md / 这个文件夹」「把 Markdown 转成 HTML」「导出 PDF / 带目录书签的 PDF」「渲染数据库 schema / DBML 图」「生成可交付的 HTML 文档」时使用。无需启动 Web 服务。
+name: mdx
+description: mdx 技能（/mdx）：用本地 md2x CLI 把 Markdown 或 DBML 渲染成自包含 HTML，并在系统浏览器或 DSH Web 侧边栏中预览单个文件或整个文件夹；需要交付文件时用 `md2x pdf` 调本机 Chromium 打印成带书签的 PDF。当用户说「预览这个 md / 这个文件夹」「把 Markdown 转成 HTML」「导出 PDF / 带目录书签的 PDF」「渲染数据库 schema / DBML 图」「生成可交付的 HTML 文档」时使用。无需启动 Web 服务。
 ---
 
-# md2x
+# mdx
 
-md2x 是本地 CLI：Markdown / DBML → 单文件 HTML。浏览器就是渲染器，不需要起端口、token 或 Web UI。
+`mdx` 是 md2x 的 Agent Skill（调用名 `/mdx`）；它驱动本机 `md2x` CLI：Markdown / DBML → 单文件 HTML。浏览器就是渲染器，不需要起端口、token 或 Web UI。
 
 ## 前置检查
 

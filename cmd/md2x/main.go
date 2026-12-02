@@ -700,7 +700,7 @@ func cmdSkill(args []string) int {
 		fmt.Fprintln(os.Stderr, `Usage: md2x skill <show|install> [flags]
 
   show      print the embedded SKILL.md
-  install   install it under <skills-root>/md2x (default ~/.agents/skills)`)
+  install   install it under <skills-root>/mdx (default ~/.agents/skills)`)
 		return 2
 	}
 	sub := args[0]
@@ -737,7 +737,7 @@ func skillShow(args []string) int {
 // skillArtifact is the embedded skill with the running version written into
 // its frontmatter metadata, so the installed copy records which md2x made it.
 func skillArtifact() ([]byte, error) {
-	data, err := md2x.Assets.ReadFile("skills/md2x/SKILL.md")
+	data, err := md2x.Assets.ReadFile("skills/mdx/SKILL.md")
 	if err != nil {
 		return nil, err
 	}
@@ -752,7 +752,7 @@ func installSkillFile(dir string, force bool) (string, string, bool, error) {
 	if err != nil {
 		return "", "", false, err
 	}
-	path := filepath.Join(dir, "md2x", "SKILL.md")
+	path := filepath.Join(dir, "mdx", "SKILL.md")
 	if existing, readErr := os.ReadFile(path); readErr == nil && !force {
 		if installed := skill.VersionOf(existing); installed != "" && skill.Compare(installed, md2x.Version) > 0 {
 			return path, installed, true, nil
