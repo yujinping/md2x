@@ -1,6 +1,6 @@
 ---
 name: md2x
-description: 用本地 md2x CLI 把 Markdown 或 DBML 渲染成自包含 HTML，并在系统浏览器中预览单个文件或整个文件夹。当用户说「预览这个 md / 这个文件夹」「把 Markdown 转成 HTML」「渲染数据库 schema / DBML 图」「生成可交付的 HTML 文档」时使用。无需启动 Web 服务。
+description: 用本地 md2x CLI 把 Markdown 或 DBML 渲染成自包含 HTML，并在系统浏览器或 DSH Web 侧边栏中预览单个文件或整个文件夹。当用户说「预览这个 md / 这个文件夹」「把 Markdown 转成 HTML」「渲染数据库 schema / DBML 图」「生成可交付的 HTML 文档」时使用。无需启动 Web 服务。
 ---
 
 # md2x
@@ -21,6 +21,17 @@ go build -o bin/md2x ./cmd/md2x
 go install ./cmd/md2x
 ```
 
+## 运行环境：DSH Web 还是普通 CLI
+
+DSH Web 会给每个 shell 会话注入 `DSH_WEB_URL`。先判断：
+
+```bash
+[ -n "${DSH_WEB_URL:-}" ] && echo dsh-web || echo cli
+```
+
+- `dsh-web`：**不要**让 md2x 去开系统浏览器（用户可能远程访问，浏览器开在别处，甚至没有桌面）。渲染一律加 `--no-open`，拿到 `output` 绝对路径后，用 `present` 工具把 HTML 交付给 DSH Web——界面里的交付文件卡片带「在侧边栏预览」，HTML 会在 DSH Web 的文档预览侧栏里渲染。回复里同时给出路径，用户也能从文件树打开。
+- `cli`：保持默认行为，`md2x preview` 直接打开系统浏览器。
+
 ## 命令决策表
 
 | 用户意图 | 命令 |
@@ -39,7 +50,8 @@ go install ./cmd/md2x
 规则：
 
 - 一律加 `--json`，只解析 stdout 的一行 JSON；不要把 HTML 打印到对话里。
-- 预览默认会打开浏览器。自动化、CI 或用户只要路径时加 `--no-open`。
+- 预览默认会打开浏览器。自动化、CI、检测到 `DSH_WEB_URL` 或用户只要路径时加 `--no-open`；DSH Web 里再按上一节用 `present` 交付。
+- 交付给 DSH Web 时一次只 `present` 少数几个入口文件（如 `index.html` 或聚合后的单文件），不要逐个交付整个文件夹。
 - 不要在预览后重复 `render`；预览输出本身就是可交付的 HTML。
 - 输入是文件夹时，md2x 会递归渲染 `.md`、`.markdown`、`.dbml`，跳过 `.git`、`node_modules`、`dist`、`build` 等目录；根部有 `README.md` 时它就是首页，内容同时写成 `index.html`，否则 `index.html` 是文件索引页。
 - 单文件输出形如 `a.md.html`、`schema.dbml.html`；文件夹内所有页面用同样的后缀，`.md` / `.dbml` 相对链接会被自动改写，点击可跳转。
