@@ -103,3 +103,97 @@ Table posts {
 		}
 	}
 }
+
+func TestParseOneLineBlocks(t *testing.T) {
+	src := `Project shop { database_type: "PostgreSQL", note: "单行项目" }
+Table users { id integer [pk] }
+Enum status { active inactive }
+TableGroup core { users }
+`
+	s, err := Parse([]byte(src))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if s.Project == nil || s.Project.DatabaseType != "PostgreSQL" || s.Project.Note != "单行项目" {
+		t.Fatalf("project = %+v, want database_type and note", s.Project)
+	}
+	if len(s.Tables) != 1 || len(s.Tables[0].Columns) != 1 {
+		t.Fatalf("tables = %+v, want one table with one column", s.Tables)
+	}
+	if c := s.Tables[0].Columns[0]; c.Name != "id" || c.Type != "integer" || !c.PK {
+		t.Fatalf("column = %+v, want id integer pk", c)
+	}
+	if len(s.Enums) != 1 || len(s.Enums[0].Values) != 2 {
+		t.Fatalf("enums = %+v, want status with 2 values", s.Enums)
+	}
+	if len(s.Groups) != 1 || s.Tables[0].Group != "core" {
+		t.Fatalf("groups = %+v, group on table = %q", s.Groups, s.Tables[0].Group)
+	}
+	if len(s.Warnings) != 0 {
+		t.Fatalf("warnings = %v, want none", s.Warnings)
+	}
+}
+
+func TestParseClosingBraceOnLastLine(t *testing.T) {
+	src := `Project shop {
+  database_type: "PostgreSQL" }
+Table users {
+  id integer [pk]
+  name varchar }
+`
+	s, err := Parse([]byte(src))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if s.Project == nil || s.Project.DatabaseType != "PostgreSQL" {
+		t.Fatalf("project = %+v", s.Project)
+	}
+	if len(s.Tables) != 1 || len(s.Tables[0].Columns) != 2 {
+		t.Fatalf("tables = %+v, want one table with two columns", s.Tables)
+	}
+	if got := s.Tables[0].Columns[1].Type; got != "varchar" {
+		t.Fatalf("second column type = %q, want varchar", got)
+	}
+}
+
+func TestParseOneLineIndexes(t *testing.T) {
+	src := `Table users {
+  id integer [pk]
+  email varchar
+  indexes { (email) [unique] }
+}`
+	s, err := Parse([]byte(src))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if len(s.Tables) != 1 || len(s.Tables[0].Indexes) != 1 {
+		t.Fatalf("indexes = %+v, want one", s.Tables)
+	}
+	if got := s.Tables[0].Indexes[0].Columns; len(got) != 1 || got[0] != "email" {
+		t.Fatalf("index columns = %v, want [email]", got)
+	}
+}
+
+func TestParseBracesInsideQuotes(t *testing.T) {
+	src := `Project shop { note: "a } b" database_type: "x" }
+Table t {
+  id integer [note: "brace } stays"]
+  name varchar [default: '{a,b}']
+}`
+	s, err := Parse([]byte(src))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if len(s.Tables) != 1 || len(s.Tables[0].Columns) != 2 {
+		t.Fatalf("tables = %+v, want one table with two columns", s.Tables)
+	}
+	if got := s.Tables[0].Columns[0].Note; got != "brace } stays" {
+		t.Fatalf("note = %q", got)
+	}
+}
+
+func TestParseUnclosedBlockStillErrors(t *testing.T) {
+	if _, err := Parse([]byte("Table users {\n  id integer\n")); err == nil {
+		t.Fatal("unclosed block should error")
+	}
+}

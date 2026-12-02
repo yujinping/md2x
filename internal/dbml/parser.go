@@ -175,7 +175,9 @@ func stripComment(line string) string {
 	return strings.TrimSpace(line)
 }
 
-// collectBlock consumes "Header { ... }" and tolerates a "{" on the next line.
+// collectBlock consumes "Header { ... }" and tolerates a "{" on the next line,
+// a whole block collapsed onto one line, and a "}" sharing the last line with
+// content ("id int }").
 func collectBlock(lines []logicalLine, start int) (header string, body []logicalLine, end int, err error) {
 	first := strings.TrimSpace(lines[start].text)
 	open := topLevelIndex(first, '{')
@@ -190,19 +192,31 @@ func collectBlock(lines []logicalLine, start int) (header string, body []logical
 		}
 		header = first
 		start = j
+		first = "{" // the standalone brace line itself
+		open = 0
 	} else {
 		header = strings.TrimSpace(first[:open])
 	}
 
-	depth := 1
+	rest := first[open:] // starts with '{'
+	if close := blockClose(rest, 0); close >= 0 {
+		// One-line block: "Header { body }".
+		if inner := strings.TrimSpace(rest[1:close]); inner != "" {
+			body = append(body, logicalLine{no: lines[start].no, text: inner})
+		}
+		return header, body, start, nil
+	}
+
+	depth := braceDelta(rest)
 	for j := start + 1; j < len(lines); j++ {
 		text := lines[j].text
-		delta := braceDelta(text)
-		next := depth + delta
+		next := depth + braceDelta(text)
 		if next <= 0 {
-			trimmed := strings.TrimSpace(text)
-			if trimmed != "" && !strings.HasPrefix(trimmed, "}") {
-				body = append(body, lines[j])
+			// Keep whatever precedes the closing brace on that line.
+			if cut := blockClose(text, depth); cut > 0 {
+				if head := strings.TrimSpace(text[:cut]); head != "" {
+					body = append(body, logicalLine{no: lines[j].no, text: head})
+				}
 			}
 			return header, body, j, nil
 		}
@@ -210,6 +224,49 @@ func collectBlock(lines []logicalLine, start int) (header string, body []logical
 		depth = next
 	}
 	return "", nil, start, fmt.Errorf("line %d: unclosed block %q", lines[start].no, truncate(header, 60))
+}
+
+// blockClose returns the byte index of the '}' that brings depth to zero,
+// skipping braces inside single-, double-, backtick- and triple-quoted
+// strings. It returns -1 when the block stays open past the end of s.
+func blockClose(s string, depth int) int {
+	var quote byte
+	escaped := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if quote != 0 {
+			if escaped {
+				escaped = false
+				continue
+			}
+			if c == '\\' {
+				escaped = true
+				continue
+			}
+			if c == quote {
+				if quote == '\'' && strings.HasPrefix(s[i:], "'''") {
+					i += 2
+				}
+				quote = 0
+			}
+			continue
+		}
+		switch {
+		case c == '\'' && strings.HasPrefix(s[i:], "'''"):
+			quote = '\''
+			i += 2
+		case c == '\'', c == '"', c == '`':
+			quote = c
+		case c == '{':
+			depth++
+		case c == '}':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
 }
 
 func braceDelta(line string) int {
@@ -304,6 +361,14 @@ func (p *parser) parseTableBody(t *Table, body []logicalLine) {
 		}
 		if strings.HasPrefix(strings.ToLower(text), "indexes") {
 			start := i
+			// "indexes { (col) }" all on one line.
+			if open := topLevelIndex(text, '{'); open >= 0 {
+				if close := blockClose(text[open:], 0); close >= 0 {
+					inner := strings.TrimSpace(text[open+1 : open+close])
+					p.parseIndexes(t, []logicalLine{{no: body[start].no, text: inner}}, body[start].no)
+					continue
+				}
+			}
 			depth := 1
 			var inner []logicalLine
 			for i = start + 1; i < len(body); i++ {
@@ -601,12 +666,16 @@ func (p *parser) parseProject(header string, body []logicalLine) {
 	name := strings.TrimSpace(strings.TrimPrefix(header, "Project"))
 	proj := &Project{Name: unquoteToken(name)}
 	for _, ln := range body {
-		text := strings.TrimSpace(ln.text)
-		switch {
-		case strings.HasPrefix(strings.ToLower(text), "note:"):
-			proj.Note = parseString(text[len("note:"):])
-		case strings.HasPrefix(strings.ToLower(text), "database_type:"):
-			proj.DatabaseType = parseString(text[len("database_type:"):])
+		// Properties are newline-separated in DBML, but a collapsed one-liner
+		// ("Project x { database_type: 'PG', note: 'hi' }") is split on commas.
+		for _, field := range splitTopLevel(ln.text, ',') {
+			text := strings.TrimSpace(field)
+			switch {
+			case strings.HasPrefix(strings.ToLower(text), "note:"):
+				proj.Note = parseString(text[len("note:"):])
+			case strings.HasPrefix(strings.ToLower(text), "database_type:"):
+				proj.DatabaseType = parseString(text[len("database_type:"):])
+			}
 		}
 	}
 	p.schema.Project = proj
@@ -621,17 +690,15 @@ func (p *parser) parseEnum(header string, body []logicalLine, lineNo int) {
 	}
 	enum := &Enum{Name: name}
 	for _, ln := range body {
-		text := strings.TrimSpace(ln.text)
-		if text == "" || text == "}" {
-			continue
+		for _, token := range splitTopLevelFields(ln.text) {
+			left, settingsText := splitBrackets(token)
+			set := parseSettings(settingsText)
+			value := unquoteToken(strings.TrimSpace(left))
+			if value == "" {
+				continue
+			}
+			enum.Values = append(enum.Values, EnumValue{Name: value, Note: set.note})
 		}
-		left, settingsText := splitBrackets(text)
-		set := parseSettings(settingsText)
-		value := unquoteToken(strings.TrimSpace(left))
-		if value == "" {
-			continue
-		}
-		enum.Values = append(enum.Values, EnumValue{Name: value, Note: set.note})
 	}
 	p.schema.Enums = append(p.schema.Enums, enum)
 }
@@ -850,6 +917,46 @@ func topLevelIndex(s string, target rune) int {
 		}
 	}
 	return -1
+}
+
+// splitTopLevelFields splits on top-level whitespace, keeping quoted names and
+// a trailing "[...]" settings group attached to its token.
+func splitTopLevelFields(s string) []string {
+	var out []string
+	var quote rune
+	depth := 0
+	start := -1
+	for i, r := range s {
+		if start < 0 && !unicode.IsSpace(r) {
+			start = i
+		}
+		if quote != 0 {
+			if r == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch r {
+		case '\'', '"', '`':
+			quote = r
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			depth--
+		case ' ', '\t', '\n', '\r':
+			if depth > 0 {
+				continue
+			}
+			if start >= 0 {
+				out = append(out, s[start:i])
+				start = -1
+			}
+		}
+	}
+	if start >= 0 {
+		out = append(out, s[start:])
+	}
+	return out
 }
 
 func splitTopLevel(s string, sep rune) []string {
