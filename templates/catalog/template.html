@@ -9,7 +9,7 @@
     // 初始主题：先看读者手动切过的选择，其次是渲染时写入的主题（--theme，默认亮）；
     // 都没有就落亮色。auto 不再跟随系统，避免同一份文档在不同机器上两副面孔
     var savedTheme = null;
-    try { savedTheme = localStorage.getItem('md2x.catalog.theme'); } catch (e) {}
+    try { savedTheme = localStorage.getItem('md2x.theme'); } catch (e) {}
     var initialTheme = savedTheme === 'light' || savedTheme === 'dark'
       ? savedTheme
       : document.documentElement.getAttribute('data-theme');
@@ -581,7 +581,7 @@
       themeBtn.setAttribute('aria-label', theme === 'dark' ? '切换到亮色主题' : '切换到暗色主题');
       themeBtn.setAttribute('title', theme === 'dark' ? '当前：暗色，点击切到亮色' : '当前：亮色，点击切到暗色');
       if (persist) {
-        try { localStorage.setItem('md2x.catalog.theme', theme); } catch (e) {}
+        try { localStorage.setItem('md2x.theme', theme); } catch (e) {}
       }
     }
     themeBtn.addEventListener('click', function () {
