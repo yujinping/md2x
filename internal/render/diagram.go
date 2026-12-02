@@ -407,8 +407,8 @@ func writeDiagramCache(prefix, theme, source, svg string) {
 func renderD2Cached(d2Bin, src, darkSrc string) (diagramSVG, error) {
 	var svg diagramSVG
 	key := src + "\x00" + darkSrc
-	light := readDiagramCache("d2-light", "v4", key)
-	dark := readDiagramCache("d2-dark", "v4", key)
+	light := readDiagramCache("d2-light", "v5", key)
+	dark := readDiagramCache("d2-dark", "v5", key)
 	if light != "" {
 		svg.light = light
 		svg.dark = dark
@@ -422,15 +422,22 @@ func renderD2Cached(d2Bin, src, darkSrc string) (diagramSVG, error) {
 	if err != nil {
 		return svg, err
 	}
-	writeDiagramCache("d2-light", "v4", key, svg.light)
+	writeDiagramCache("d2-light", "v5", key, svg.light)
 	svg.dark, _ = runD2(d2Bin, darkSrc, 200)
 	if svg.dark == "" {
 		svg.dark = svg.light
 	} else {
-		writeDiagramCache("d2-dark", "v4", key, svg.dark)
+		writeDiagramCache("d2-dark", "v5", key, svg.dark)
 	}
 	return svg, nil
 }
+
+// d2ELKPadding is ELK's per-parent padding, with extra room under a subgraph's
+// title. D2 draws the container label inside the top padding; the ELK default
+// (50px) leaves only ~17px between the label baseline and the first child, so
+// an edge that enters a module from above ends right under its title. Keeping
+// the other three sides at their default keeps the container width compact.
+const d2ELKPadding = "[top=64,left=50,bottom=50,right=50]"
 
 func runD2(d2Bin, src string, theme int) (string, error) {
 	dir, err := os.MkdirTemp("", "md2x-d2-")
@@ -443,12 +450,13 @@ func runD2(d2Bin, src string, theme int) (string, error) {
 	if err := os.WriteFile(input, []byte(src), 0o644); err != nil {
 		return "", err
 	}
-	args := []string{"--theme=" + fmt.Sprint(theme), "--pad=20", "--layout=elk", input, output}
+	args := []string{"--theme=" + fmt.Sprint(theme), "--pad=20", "--layout=elk", "--elk-padding=" + d2ELKPadding, input, output}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, d2Bin, args...)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		// Some D2 builds omit ELK; dagre is the default and still works.
+		// Some D2 builds omit ELK (and its flags); dagre is the default and
+		// still works, just with tighter container titles.
 		args = []string{"--theme=" + fmt.Sprint(theme), "--pad=20", input, output}
 		ctx2, cancel2 := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel2()

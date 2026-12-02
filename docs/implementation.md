@@ -177,8 +177,8 @@ md2x skill install --force    # 覆盖版本更新的本地副本
 - 转 D2 只覆盖 flowchart/graph 子集（节点、常见形状、subgraph、带标签/虚线/加粗边、方向）；遇到 `&`、非 flowchart 类型等直接返回不支持，回退 Mermaid。
 - 嵌套 subgraph 的节点 key 按整条容器链限定（`c_cloud.c_vpc.n_A`）；只拼一层会让 D2 把内层节点重新创建一遍，v1.8.2 修掉。
 - **按模块分色**：每个顶层 `subgraph` 按出现顺序拿一个调色板槽位（蓝/绿/琥珀/紫/青/玫瑰，共 6 组，超出循环）。组内节点用 `n_X.class: modN` 上色（fill / stroke / font-color / 圆角 8），容器用同色系更浅的填充 + 2px 虚线边框，嵌套 subgraph 只留虚线边框、填充透明——读起来是「同一模块的细分」而不是新模块。**跨模块连线**用出发模块的弱化色 + 2px 描边，模块内部连线保持中性，数据流向因此只在边界处显色；顶层未归组节点不着色。
-- 浅色与深色各有一套调色板：D2 本来就要烘两次（`--theme=1` 与 `--theme=200`），因此 `mermaidToD2Theme(src, dark)` 生成两份源码，缓存键取两份源码的哈希（`v4`），避免深色页面出现浅色块。
-- D2 渲染调用 `d2 --theme=0/200 --layout=elk`（ELK 不支持时自动退回默认 dagre），Chrome 渲染加载内嵌 Mermaid + ELK bundle，主题变量对齐 `catalog` 的纸/墨/松绿配色。
+- 浅色与深色各有一套调色板：D2 本来就要烘两次（`--theme=1` 与 `--theme=200`），因此 `mermaidToD2Theme(src, dark)` 生成两份源码，缓存键取两份源码的哈希（`v5`），避免深色页面出现浅色块。
+- D2 渲染调用 `d2 --theme=1/200 --layout=elk --elk-padding="[top=64,left=50,bottom=50,right=50]"`（ELK 不支持时自动退回默认 dagre，丢掉这个 padding），Chrome 渲染加载内嵌 Mermaid + ELK bundle，主题变量对齐 `catalog` 的纸/墨/松绿配色。ELK 默认的容器上内边距是 50px，D2 把模块标题画在这段内边距里；加到 64px 后标题与首个节点之间多出约 14px，从上方进入模块、指向内部节点的箭头落点不再贴着标题。
 - 工具缺失、单图失败、超时都按图回退到 `<div class="mermaid">` 运行时；`--diagram mermaid` 完全跳过烘焙，`svg` 跳过 D2，`d2` 对缺失 CLI 给出 warning。
 - 烘焙结果按“工具 + 主题 + 源码”哈希缓存在 `~/Library/Caches/md2x/diagrams`（可用 `MD2X_CACHE_DIR` 改根目录），第二次导出同一批图接近零成本。
 - Chrome 可用 `MD2X_CHROME` 指定；D2 可用 `MD2X_D2` 指定。CI/无 Chrome 环境自动回落，不阻断测试。
