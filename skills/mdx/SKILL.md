@@ -125,7 +125,7 @@ DBML 结果用 `kind:"dbml"`、`tables`、`refs` 代替 `headings`/`has_mermaid`
 - 支持 PDF：`md2x pdf` 用本机 Chromium 无头打印，保留版式、彩色 emoji、页内目录链接、按标题生成的 PDF 书签与无障碍标签。
 - 不支持：Word 转换。PDF 不依赖 Node / puppeteer / wkhtmltopdf，但**必须**本机有 Chromium 系浏览器。
 - 模板：`sample`（默认，阅读版式）、`docs`（侧边栏文档）、`catalog`（目录抽屉：目录文件 / 章节目录，可收起）、`paper`（论文/打印）。
-- 本机默认值可写在 `~/.config/md2x/config.toml`（`template = "catalog"`、`theme = "dark"`），不传对应参数时生效；命令行参数优先。
+- 本机默认值可写在 `~/.config/md2x/config.toml`（`template = "catalog"`、`theme = "dark"`），不传对应参数时生效；`md2x config --json` 可查当前读取的文件、每个键的取值与来源；命令行参数优先。
 - Mermaid 图表默认在构建期烘成静态 SVG（浅/深两套），离线可用；没有工具时才回退运行时（约 3.5 MB）。flowchart 有 `d2` CLI 时优先转 D2。
 - 输出是自包含 HTML：CSS、高亮、Mermaid、图片都在文件里，可直接发给别人；文件夹聚合后也只有一个 HTML，不需要携带其他页面。
 

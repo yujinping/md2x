@@ -18,7 +18,7 @@
 
 ```
 assets.go                       //go:embed 模板、静态资源、skill
-cmd/md2x/main.go                CLI：render / preview / templates / skill / version
+cmd/md2x/main.go                CLI：render / preview / pdf / config / templates / skill / version
 internal/render/
   file.go                      按扩展名分发 Markdown / DBML
   markdown.go                  goldmark + GFM + CJK 强调 + 图片内联 + Mermaid
@@ -140,6 +140,19 @@ bundle = true
 ```
 
 只解析顶层 `key = "value"`（支持注释、单双引号、裸值），只认 `template` / `theme` / `diagram` / `bundle`，未知键忽略。命令行参数优先于配置；配置里的非法 theme/diagram 会在启动时报错。`bundle` 只影响 `preview` 的目录输入，`render` 目录始终聚合。完整说明见 `docs/configuration.md`，样例见 `config.example.toml`。实现见 `internal/config/config.go`。
+
+### config
+
+```bash
+md2x config            # 人读：文件、四个键的取值与来源、搜索顺序
+md2x config --json     # 一行 JSON
+```
+
+```json
+{"ok":true,"command":"config","file":"/Users/you/.config/md2x/config.toml","found":true,"values":{"template":"catalog","theme":"dark","diagram":"auto","bundle":true},"sources":{"template":"file","theme":"file","diagram":"default","bundle":"default"},"candidates":[{"path":"/Users/you/.config/md2x/config.toml","exists":true,"used":true}]}
+```
+
+`file` 为空表示没有配置文件；`sources` 区分 `file` 与 `default`；`candidates` 是完整搜索顺序，`used` 标出实际读取的那份。配置未设置的 `template` 在 `values` 里是空串（由命令决定：单文件 `sample`、文件夹 `catalog`）。`bundle` 默认 `true`——`Load` 在没有配置文件时也返回默认值，否则文件夹预览会意外退回逐页。
 
 ### templates / version / skill
 

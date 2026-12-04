@@ -2,6 +2,8 @@
 
 md2x 有一层很小的用户配置：把常用的模板、主题、图表策略写进一个 `config.toml`，之后 `render` / `preview` / `pdf` 不传对应参数就沿用它。配置只提供默认值，命令行参数永远优先。
 
+不确定当前读的是哪份文件、某个键到底来自文件还是内置默认值，直接跑 `md2x config`（人读）或 `md2x config --json`（机器读），见下文「查看生效配置」。
+
 - 样例文件：[`config.example.toml`](../config.example.toml)
 - 解析实现：[`internal/config/config.go`](../internal/config/config.go)
 
@@ -110,6 +112,54 @@ bundle = false
 
 之后 `md2x preview docs/` 输出每篇一个 HTML 加文件索引，适合要按页分享或逐页校对时使用；临时想合并回来仍然可以 `--bundle`。
 
+## 查看生效配置
+
+```bash
+md2x config          # 文件、四个键的取值与来源、搜索顺序
+md2x config --json   # 同样的内容，一行 JSON
+```
+
+人读输出：
+
+```text
+config file: /Users/you/.config/md2x/config.toml
+  template = "catalog"    [file]
+  theme    = "dark"       [file]
+  diagram  = "auto"       [default]
+  bundle   = true         [default]
+
+search order (first existing file wins):
+  * /Users/you/.config/md2x/config.toml
+    /Users/you/Library/Application Support/md2x/config.toml  (missing)
+```
+
+- `[file]` 表示值来自配置文件，`[default]` 表示该键没写、用的是内置默认值；
+- `template` 未设置时显示 `(unset: sample for a file, catalog for a folder)`，因为单文件和文件夹的默认模板不同；
+- `bundle` 未设置时按 `true` 显示；
+- `search order` 里 `*` 标出实际读取的文件，`(missing)` 标出不存在的候选；一个文件都没有时显示 `(none; built-in defaults)`；
+- `MD2X_CONFIG` 指了不存在的文件时，`md2x config` 和渲染命令一样返回 `1`。
+
+JSON 契约：
+
+```json
+{
+  "ok": true,
+  "command": "config",
+  "file": "/Users/you/.config/md2x/config.toml",
+  "found": true,
+  "values": {"template": "catalog", "theme": "dark", "diagram": "auto", "bundle": true},
+  "sources": {"template": "file", "theme": "file", "diagram": "default", "bundle": "default"},
+  "candidates": [
+    {"path": "/Users/you/.config/md2x/config.toml", "exists": true, "used": true},
+    {"path": "/Users/you/Library/Application Support/md2x/config.toml", "exists": false, "used": false}
+  ]
+}
+```
+
+没有配置文件时 `file` 是空串、`found` 是 `false`、`values.template` 是空串（表示交给命令决定），其余 `values` 是内置默认值。
+
+`md2x config` 只**报告**配置内容，不校验 `theme` / `diagram` 是否合法；非法值仍会在 `render` / `preview` / `pdf` 启动时报错。
+
 ## 排错
 
 **改完没生效**
@@ -135,22 +185,9 @@ MD2X_CONFIG=/dev/null md2x render doc.md -o /tmp/doc.html
 
 **想确认最终用了哪份配置**
 
-当前版本没有 `md2x config` 之类的自省命令（见下节）。可以这样间接验证：
+先跑 `md2x config` 或 `md2x config --json`（见「查看生效配置」），不用再靠产物反推。
 
-```bash
-# 主题：看输出 HTML 的 data-theme（在第 2 行）
-md2x render doc.md -o /tmp/with-config.html
-grep -m1 'data-theme' /tmp/with-config.html
+## 还不支持
 
-# 模板 / 图表策略：看产物特征或直接对比 --template 显式指定的结果
-md2x render doc.md -o /tmp/with-config.html
-md2x render doc.md -o /tmp/forced.html --template sample
-```
-
-## 已知缺口
-
-- 没有 `md2x config` 子命令打印「生效值 + 来源文件」，排查只能靠上面的间接验证；
 - 没有 `--config` 参数，项目级配置只能通过 `MD2X_CONFIG` 环境变量指定；
 - 不支持按目录层级叠加配置（例如仓库根一份、子目录再覆盖一份）。
-
-需要的话可以补一个 `md2x config --json`（输出每个键的最终值、来源和候选路径），这是最小改动。

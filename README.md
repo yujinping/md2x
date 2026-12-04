@@ -78,6 +78,10 @@ md2x preview docs/ --exclude drafts/ --exclude CHANGELOG.md   # 排除文件/子
 # 安装 AI skill（写入当前版本；已安装的副本更新时不会被降级覆盖）
 md2x skill install
 md2x skill install --force   # 明确用当前二进制覆盖更新的本地副本
+
+# 查看当前读取的配置文件、每个键的取值与来源（文件 / 内置默认）
+md2x config
+md2x config --json
 ```
 
 `render` 默认输出到输入文件同目录、扩展名换成 `.html`；输入是文件夹时改为聚合导出，默认输出 `<文件夹名>.html`（如 `docs/` → `docs.html`）；`-o -` 把 HTML 写到 stdout。聚合默认使用 `catalog` 模板，侧栏「目录文件」是页内锚点，右侧连续展示全部文档。文件夹渲染可用 `--exclude`（可重复）跳过文件或子目录：`drafts/` 排除整棵子树，`CHANGELOG.md` 或 `*.dbml` 按名字匹配任意层级。
@@ -98,7 +102,7 @@ bundle = true      # 文件夹预览默认合并成一个 HTML；false 恢复逐
 
 查找顺序：`$MD2X_CONFIG` → `$XDG_CONFIG_HOME/md2x/config.toml` → `~/.config/md2x/config.toml` → `os.UserConfigDir()/md2x/config.toml`（macOS 为 `~/Library/Application Support`）。只读取 `template`、`theme`、`diagram`、`bundle` 四个键；命令行参数始终优先。
 
-完整键表、TOML 子集的边界、项目级配置和排错见 [docs/configuration.md](docs/configuration.md)；可直接复制的样例是 [config.example.toml](config.example.toml)。
+完整键表、TOML 子集的边界、项目级配置和排错见 [docs/configuration.md](docs/configuration.md)；可直接复制的样例是 [config.example.toml](config.example.toml)。不确定当前读的是哪份文件、某个键到底来自文件还是默认值时，跑 `md2x config`（人读）或 `md2x config --json`（机器读）。
 
 `theme` 只决定**首屏**：四个模板的顶部（`catalog` 是抽屉品牌行，其余是正文顶部的品牌行）都有一枚主题按钮，默认亮，点一下在亮 / 暗之间交替，选择记在 `localStorage["md2x.theme"]`，下次打开沿用。`auto` 不再跟随系统 `prefers-color-scheme`，避免同一份文档在不同机器上两副面孔；打印时工具区自动隐藏。
 
@@ -218,7 +222,7 @@ md2x render README.md --template docs --var accent=#2f6feb
 
 ```
 assets.go                 //go:embed 模板、静态资源、skill
-cmd/md2x/                 CLI：render / preview / templates / skill / version
+cmd/md2x/                 CLI：render / preview / pdf / config / templates / skill / version
 internal/render/          Markdown、模板、TOC、格式分发
 internal/dbml/            DBML 解析、布局、连线路由、页面渲染
 internal/pdf/             Chromium 探测、CDP 打印、书签修复

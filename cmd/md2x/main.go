@@ -26,6 +26,7 @@ Usage:
   md2x pdf <file|dir> [flags]
   md2x preview <file|dir> [flags]
   md2x templates [--json]
+  md2x config [--json]
   md2x skill <show|install> [flags]
   md2x version [--json]
   md2x help
@@ -40,6 +41,7 @@ Examples:
   md2x pdf README.md --paper A4 --json
   md2x preview docs/ --json --no-open
   md2x preview README.md
+  md2x config --json
 `
 
 func main() {
@@ -60,6 +62,8 @@ func run(args []string) int {
 		return cmdPreview(args[1:])
 	case "templates":
 		return cmdTemplates(args[1:])
+	case "config":
+		return cmdConfig(args[1:])
 	case "skill":
 		return cmdSkill(args[1:])
 	case "version", "--version", "-v":
@@ -655,6 +659,110 @@ func defaultBundleOutput(input string) string {
 		return "bundle.html"
 	}
 	return clean + ".html"
+}
+
+// configCandidate is one search-order entry in the `config --json` payload.
+type configCandidate struct {
+	Path   string `json:"path"`
+	Exists bool   `json:"exists"`
+	Used   bool   `json:"used"`
+}
+
+func cmdConfig(args []string) int {
+	fs := newFlagSet("config")
+	jsonMode := fs.Bool("json", false, "print one JSON object")
+	fs.Usage = func() {
+		fmt.Fprintln(os.Stderr, `Usage: md2x config [--json]
+
+Shows which config file md2x reads, the value of every supported key, whether
+each value came from the file or the built-in default, and the search order.
+--json prints one machine-readable object.`)
+	}
+	positional, err := parseFlags(fs, args)
+	if err != nil {
+		return flagError("config", jsonRequested(args), err)
+	}
+	if len(positional) > 0 {
+		return flagError("config", *jsonMode, errors.New("config takes no arguments"))
+	}
+
+	report, err := config.Inspect()
+	if err != nil {
+		return fail("config", *jsonMode, err)
+	}
+	cfg := report.Config
+
+	template := strings.TrimSpace(cfg.Template)
+	theme := strings.TrimSpace(cfg.Theme)
+	if theme == "" {
+		theme = "auto"
+	}
+	diagram := strings.TrimSpace(cfg.Diagram)
+	if diagram == "" {
+		diagram = "auto"
+	}
+	source := func(key string) string {
+		if cfg.Present[key] {
+			return "file"
+		}
+		return "default"
+	}
+
+	if *jsonMode {
+		candidates := make([]configCandidate, 0, len(report.Candidates))
+		for _, c := range report.Candidates {
+			candidates = append(candidates, configCandidate{Path: c.Path, Exists: c.Exists, Used: c.Path == report.Path})
+		}
+		emitJSON(map[string]any{
+			"ok":      true,
+			"command": "config",
+			"file":    report.Path,
+			"found":   report.Path != "",
+			"values": map[string]any{
+				"template": template,
+				"theme":    theme,
+				"diagram":  diagram,
+				"bundle":   cfg.Bundle,
+			},
+			"sources": map[string]string{
+				"template": source("template"),
+				"theme":    source("theme"),
+				"diagram":  source("diagram"),
+				"bundle":   source("bundle"),
+			},
+			"candidates": candidates,
+		})
+		return 0
+	}
+
+	if report.Path != "" {
+		fmt.Printf("config file: %s\n", report.Path)
+	} else {
+		fmt.Println("config file: (none; built-in defaults)")
+	}
+	if template == "" {
+		fmt.Printf("  %-8s = (unset: sample for a file, catalog for a folder)  [%s]\n", "template", source("template"))
+	} else {
+		fmt.Printf("  %-8s = %-12q [%s]\n", "template", template, source("template"))
+	}
+	fmt.Printf("  %-8s = %-12q [%s]\n", "theme", theme, source("theme"))
+	fmt.Printf("  %-8s = %-12q [%s]\n", "diagram", diagram, source("diagram"))
+	fmt.Printf("  %-8s = %-12v [%s]\n", "bundle", cfg.Bundle, source("bundle"))
+
+	fmt.Println("\nsearch order (first existing file wins):")
+	for _, c := range report.Candidates {
+		mark := " "
+		if c.Path == report.Path {
+			mark = "*"
+		}
+		state := ""
+		if !c.Exists {
+			state = "  (missing)"
+		}
+		fmt.Printf("  %s %s%s\n", mark, c.Path, state)
+	}
+	fmt.Println("\nCommand-line flags still override these values.")
+	return 0
 }
 
 func cmdTemplates(args []string) int {

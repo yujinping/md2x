@@ -111,3 +111,50 @@ func TestLoadXDG(t *testing.T) {
 		t.Fatalf("used=%q cfg=%+v", used, cfg)
 	}
 }
+
+func TestLoadNoFileUsesDefaults(t *testing.T) {
+	t.Setenv("MD2X_CONFIG", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("HOME", t.TempDir())
+	cfg, path, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if path != "" {
+		t.Fatalf("path = %q, want no file", path)
+	}
+	if !cfg.Bundle {
+		t.Fatal("bundle must default to true when no config file exists")
+	}
+	if cfg.Theme != "" || cfg.Diagram != "" || cfg.Template != "" {
+		t.Fatalf("unexpected defaults: %+v", cfg)
+	}
+}
+
+func TestInspect(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte("template = catalog\nbundle = false\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MD2X_CONFIG", path)
+
+	report, err := Inspect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Path != path {
+		t.Fatalf("path = %q, want %q", report.Path, path)
+	}
+	if !report.Config.Present["template"] || !report.Config.Present["bundle"] {
+		t.Fatalf("present = %v", report.Config.Present)
+	}
+	if report.Config.Present["theme"] || report.Config.Present["diagram"] {
+		t.Fatalf("absent keys reported as present: %v", report.Config.Present)
+	}
+	if report.Config.Bundle {
+		t.Fatal("bundle = true, want false from file")
+	}
+	if len(report.Candidates) != 1 || report.Candidates[0].Path != path || !report.Candidates[0].Exists {
+		t.Fatalf("candidates = %+v", report.Candidates)
+	}
+}

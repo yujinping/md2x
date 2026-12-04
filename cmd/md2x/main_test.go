@@ -300,3 +300,164 @@ func TestInstallSkillProtectsNewerCopy(t *testing.T) {
 		t.Fatalf("installed skill looks wrong:\n%s", data)
 	}
 }
+
+func TestCLIConfigJSON(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "config.toml")
+	if err := os.WriteFile(path, []byte("template = \"catalog\"\ntheme = \"dark\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MD2X_CONFIG", path)
+
+	stdout, code := captureRun(t, "config", "--json")
+	if code != 0 {
+		t.Fatalf("exit = %d, output = %s", code, stdout)
+	}
+	var payload struct {
+		OK     bool   `json:"ok"`
+		File   string `json:"file"`
+		Found  bool   `json:"found"`
+		Values struct {
+			Template string `json:"template"`
+			Theme    string `json:"theme"`
+			Diagram  string `json:"diagram"`
+			Bundle   bool   `json:"bundle"`
+		} `json:"values"`
+		Sources    map[string]string `json:"sources"`
+		Candidates []struct {
+			Path   string `json:"path"`
+			Exists bool   `json:"exists"`
+			Used   bool   `json:"used"`
+		} `json:"candidates"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &payload); err != nil {
+		t.Fatalf("invalid JSON: %v\n%s", err, stdout)
+	}
+	if !payload.OK || !payload.Found || payload.File != path {
+		t.Fatalf("unexpected payload: %+v", payload)
+	}
+	if payload.Values.Template != "catalog" || payload.Values.Theme != "dark" {
+		t.Fatalf("values = %+v", payload.Values)
+	}
+	if payload.Values.Diagram != "auto" || !payload.Values.Bundle {
+		t.Fatalf("defaults = %+v", payload.Values)
+	}
+	wantSources := map[string]string{"template": "file", "theme": "file", "diagram": "default", "bundle": "default"}
+	for key, want := range wantSources {
+		if got := payload.Sources[key]; got != want {
+			t.Errorf("source[%s] = %q, want %q", key, got, want)
+		}
+	}
+	if len(payload.Candidates) != 1 || payload.Candidates[0].Path != path || !payload.Candidates[0].Used {
+		t.Fatalf("candidates = %+v", payload.Candidates)
+	}
+}
+
+func TestCLIConfigText(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "config.toml")
+	if err := os.WriteFile(path, []byte("theme = \"dark\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MD2X_CONFIG", path)
+
+	stdout, code := captureRun(t, "config")
+	if code != 0 {
+		t.Fatalf("exit = %d, output = %s", code, stdout)
+	}
+	for _, want := range []string{
+		"config file: " + path,
+		`theme    = "dark"`,
+		`diagram  = "auto"`,
+		"bundle   = true",
+		"[default]",
+		"[file]",
+		"* " + path,
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("output missing %q\n%s", want, stdout)
+		}
+	}
+}
+
+func TestCLIConfigNoFile(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("MD2X_CONFIG", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+
+	stdout, code := captureRun(t, "config", "--json")
+	if code != 0 {
+		t.Fatalf("exit = %d, output = %s", code, stdout)
+	}
+	var payload struct {
+		OK     bool   `json:"ok"`
+		File   string `json:"file"`
+		Found  bool   `json:"found"`
+		Values struct {
+			Theme  string `json:"theme"`
+			Bundle bool   `json:"bundle"`
+		} `json:"values"`
+		Sources map[string]string `json:"sources"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &payload); err != nil {
+		t.Fatalf("invalid JSON: %v\n%s", err, stdout)
+	}
+	if !payload.OK || payload.Found || payload.File != "" {
+		t.Fatalf("unexpected payload: %+v", payload)
+	}
+	if payload.Values.Theme != "auto" || !payload.Values.Bundle {
+		t.Fatalf("defaults = %+v", payload.Values)
+	}
+	if payload.Sources["theme"] != "default" || payload.Sources["bundle"] != "default" {
+		t.Fatalf("sources = %v", payload.Sources)
+	}
+}
+
+func TestCLIConfigMissingExplicitPath(t *testing.T) {
+	t.Setenv("MD2X_CONFIG", filepath.Join(t.TempDir(), "missing.toml"))
+	stdout, code := captureRun(t, "config", "--json")
+	if code != 1 {
+		t.Fatalf("exit = %d, want 1", code)
+	}
+	var payload struct {
+		OK    bool   `json:"ok"`
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &payload); err != nil {
+		t.Fatalf("invalid JSON: %v\n%s", err, stdout)
+	}
+	if payload.OK || !strings.Contains(payload.Error, "not found") {
+		t.Fatalf("unexpected payload: %+v", payload)
+	}
+}
+
+// A missing config file must still bundle folder previews: Load used to return
+// a zero Config (Bundle=false), which only stayed invisible because most
+// machines happen to have a config file.
+func TestCLIPreviewBundlesWithoutConfig(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("MD2X_CONFIG", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("MD2X_CACHE_DIR", t.TempDir())
+
+	root := t.TempDir()
+	for _, name := range []string{"a.md", "b.md"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("# "+name+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stdout, code := captureRun(t, "preview", root, "--no-open", "--json")
+	if code != 0 {
+		t.Fatalf("exit = %d, output = %s", code, stdout)
+	}
+	var payload struct {
+		Kind string `json:"kind"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &payload); err != nil {
+		t.Fatalf("invalid JSON: %v\n%s", err, stdout)
+	}
+	if payload.Kind != "bundle" {
+		t.Fatalf("kind = %q, want bundle", payload.Kind)
+	}
+}

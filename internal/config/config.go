@@ -23,10 +23,19 @@ type Config struct {
 	// Bundle keeps folder previews as one bundled HTML page. It defaults to
 	// true; "bundle = false" restores one page per document.
 	Bundle bool
+
+	// Present records which keys appeared in the file with a non-empty value.
+	// It lets `md2x config` tell a file value apart from a built-in default.
+	Present map[string]bool
+}
+
+// defaults returns the values in effect when no config file exists.
+func defaults() Config {
+	return Config{Bundle: true, Present: map[string]bool{}}
 }
 
 // Load reads the first config file that exists and returns its parsed content
-// together with the path that was used. No file means an empty config.
+// together with the path that was used. No file means the defaults.
 //
 // Search order:
 //  1. $MD2X_CONFIG (an explicit path; missing file is an error)
@@ -51,7 +60,38 @@ func Load() (Config, string, error) {
 		}
 		return cfg, path, nil
 	}
-	return Config{}, "", nil
+	return defaults(), "", nil
+}
+
+// Candidate is one path in the config search order.
+type Candidate struct {
+	Path   string
+	Exists bool
+}
+
+// Report is the resolved view used by `md2x config`: the file Load would use,
+// its parsed values, and every candidate path.
+type Report struct {
+	Path       string
+	Config     Config
+	Candidates []Candidate
+}
+
+// Inspect returns the same result as Load plus the full search order. It fails
+// on unreadable or malformed files, but a missing candidate simply gets
+// Exists=false (the explicit $MD2X_CONFIG path is still an error, as in Load).
+func Inspect() (Report, error) {
+	cfg, path, err := Load()
+	if err != nil {
+		return Report{}, err
+	}
+	paths := candidates()
+	out := make([]Candidate, 0, len(paths))
+	for _, p := range paths {
+		_, statErr := os.Stat(p)
+		out = append(out, Candidate{Path: p, Exists: statErr == nil})
+	}
+	return Report{Path: path, Config: cfg, Candidates: out}, nil
 }
 
 func candidates() []string {
@@ -84,7 +124,7 @@ func candidates() []string {
 // headers are skipped (keys always stay top-level), and malformed lines are
 // reported with their line number.
 func Parse(data []byte) (Config, error) {
-	cfg := Config{Bundle: true}
+	cfg := defaults()
 	data = []byte(strings.TrimPrefix(string(data), "\ufeff"))
 	for i, raw := range strings.Split(string(data), "\n") {
 		line := strings.TrimSpace(stripComment(raw))
@@ -106,12 +146,16 @@ func Parse(data []byte) (Config, error) {
 		switch key {
 		case "template":
 			cfg.Template = value
+			cfg.Present["template"] = true
 		case "theme":
 			cfg.Theme = value
+			cfg.Present["theme"] = true
 		case "diagram":
 			cfg.Diagram = value
+			cfg.Present["diagram"] = true
 		case "bundle":
 			cfg.Bundle = truthy(value)
+			cfg.Present["bundle"] = true
 		}
 	}
 	return cfg, nil
