@@ -209,7 +209,9 @@ func (c *flowConverter) subgraph(stmt string) bool {
 		label = strings.TrimSpace(rest[open+1 : len(rest)-1])
 	}
 	rawID = strings.Trim(rawID, `"`)
-	label = unquoteLabel(label)
+	// Subgraph labels carry <br/> just like node labels; without this the tag
+	// is rendered as literal text.
+	label = normalizeD2Label(label)
 	if rawID == "" {
 		rawID = label
 	}

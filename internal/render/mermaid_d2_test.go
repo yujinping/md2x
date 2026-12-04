@@ -1,6 +1,7 @@
 package render
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -188,5 +189,40 @@ func TestMermaidToD2NestedPaths(t *testing.T) {
 	}
 	if strings.Contains(d2, "\nc_vpc.") {
 		t.Errorf("nested keys must be fully qualified:\n%s", d2)
+	}
+}
+
+func TestMermaidToD2SubgraphLabelLineBreaks(t *testing.T) {
+	src := `flowchart TB
+  subgraph edge["边缘计量面<br/>与风控"]
+    E1["令牌缓存"] --> E2["余额闸门"]
+  end
+  E2 --> P1["计费账本"]
+`
+	d2, ok := mermaidToD2(src)
+	if !ok {
+		t.Fatal("conversion failed")
+	}
+	if !strings.Contains(d2, `c_edge: "边缘计量面\n与风控" {`) {
+		t.Fatalf("subgraph label kept <br/> literally:\n%s", d2)
+	}
+	if strings.Contains(d2, "<br/>") {
+		t.Fatalf("subgraph label still contains markup:\n%s", d2)
+	}
+}
+
+func TestMermaidToD2SubgraphLabelBare(t *testing.T) {
+	src := `flowchart TB
+  subgraph 边缘计量面
+    E1["令牌缓存"]
+  end
+  E1 --> E2["余额闸门"]
+`
+	d2, ok := mermaidToD2(src)
+	if !ok {
+		t.Fatal("conversion failed")
+	}
+	if !regexp.MustCompile(`c\w*: "边缘计量面" \{`).MatchString(d2) {
+		t.Fatalf("bare subgraph label lost:\n%s", d2)
 	}
 }
