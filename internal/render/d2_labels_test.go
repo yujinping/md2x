@@ -66,3 +66,129 @@ func TestNudgeD2EdgeLabelPreservesTransform(t *testing.T) {
 		t.Fatalf("existing transform was not preserved:\n%s", out)
 	}
 }
+
+const testD2ContainerSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 266 499"><svg class="d2-svg" width="266" height="499" viewBox="-9 -9 266 499">` +
+	`<rect x="-9" y="-9" width="266" height="499" fill="#FFFFFF" class=" fill-N7" stroke-width="0"/>` +
+	`<g class="c_cloud"><g class="shape"><rect x="12" y="153" width="224" height="316" rx="12" stroke="#2d6cdf" fill="#f5f7fa" style="stroke-width:2;"/></g>` +
+	`<text x="124" y="186" fill="#1f2d3d" class="text" style="text-anchor:middle;font-size:28px">边缘计量面</text></g>` +
+	`<g class="c_cloud.n_A"><g class="shape"><rect x="62" y="217" width="124" height="66" fill="#DEE1EB" class=" fill-B5"/></g>` +
+	`<text x="124" y="255.5" class="text-bold fill-N1" style="text-anchor:middle;font-size:16px">令牌缓存</text></g>` +
+	`<g class="edge"><path d="M 124 80 L 124 213" stroke="#0A0F25" fill="none" class="connection stroke-B1"/></g>` +
+	`<mask id="m"><rect x="-9" y="-9" width="266" height="499" fill="white"/></mask></svg></svg>`
+
+func TestD2ModuleTitleDropsAndCoversCrossingRoute(t *testing.T) {
+	out := spaceD2ModuleTitles(testD2ContainerSVG)
+	if !strings.HasSuffix(out, ">边缘计量面</text></g></svg></svg>") {
+		t.Fatalf("title was left under the route instead of being re-rendered last:\n%s", out)
+	}
+	if n := strings.Count(out, ">边缘计量面</text>"); n != 1 {
+		t.Fatalf("title should be drawn once, got %d copies", n)
+	}
+	if !strings.Contains(out, `fill-opacity="0.86"`) {
+		t.Fatalf("no semi-transparent plate:\n%s", out)
+	}
+	if !strings.Contains(out, `class="d2-title-plate" x="`) || !strings.Contains(out, `fill="#f5f7fa"`) {
+		t.Fatalf("plate should reuse the container fill:\n%s", out)
+	}
+	if !strings.Contains(out, `transform="translate(0 4)"`) {
+		t.Fatalf("title was not dropped 4px:\n%s", out)
+	}
+	// The plate and the redrawn title must sit above the routes, i.e. after the
+	// last connection and inside the diagram's own <svg>.
+	plate := strings.Index(out, `class="d2-title-plate"`)
+	lastPath := strings.LastIndex(out, `class="connection`)
+	if plate < lastPath {
+		t.Fatalf("plate is painted before the routes:\n%s", out)
+	}
+	if !strings.HasSuffix(out, `</g></svg></svg>`) {
+		t.Fatalf("overlay should be the last child of the inner svg: %q", out[len(out)-40:])
+	}
+}
+
+func TestD2ModuleTitleOffsetWithoutCrossing(t *testing.T) {
+	src := strings.Replace(testD2ContainerSVG,
+		`d="M 124 80 L 124 213"`, `d="M 300 80 L 300 213"`, 1)
+	out := spaceD2ModuleTitles(src)
+	if out == src {
+		t.Fatal("title was not dropped")
+	}
+	if strings.Contains(out, "d2-title-plate") {
+		t.Fatalf("nothing crosses the title, so no plate is needed:\n%s", out)
+	}
+	if !strings.Contains(out, `<text x="124" y="186" fill="#1f2d3d" class="text" style="text-anchor:middle;font-size:28px" transform="translate(0 4)">边缘计量面</text>`) {
+		t.Fatalf("title should keep its place and only move 4px down:\n%s", out)
+	}
+}
+
+func TestD2ModuleTitleCoverUsesAncestorFill(t *testing.T) {
+	src := `<svg xmlns="http://www.w3.org/2000/svg"><svg class="d2-svg" width="400" height="400" viewBox="0 0 400 400">` +
+		`<rect x="0" y="0" width="400" height="400" fill="#1E1E2E"/>` +
+		`<g class="c_out"><g class="shape"><rect x="20" y="20" width="300" height="300" rx="12" fill="#232A3A"/></g>` +
+		`<text x="170" y="53" class="text" style="text-anchor:middle;font-size:28px">外层模块</text></g>` +
+		`<g class="c_out.c_in"><g class="shape"><rect x="60" y="120" width="200" height="160" rx="12" fill="transparent"/></g>` +
+		`<text x="160" y="149" class="text" style="text-anchor:middle;font-size:24px">内层模块</text></g>` +
+		`<g class="edge"><path d="M 160 60 L 160 250" class="connection stroke-B1"/></g></svg></svg>`
+	out := spaceD2ModuleTitles(src)
+	if n := strings.Count(out, `fill-opacity="0.86"`); n != 2 {
+		t.Fatalf("both titles are crossed by the route, got %d plates:\n%s", n, out)
+	}
+	if !strings.Contains(out, `fill="#232A3A" fill-opacity="0.86"`) {
+		t.Fatalf("transparent container should borrow the ancestor fill:\n%s", out)
+	}
+}
+
+func TestD2ModuleTitlePlateSpansBothLines(t *testing.T) {
+	src := `<svg xmlns="http://www.w3.org/2000/svg"><svg class="d2-svg" width="300" height="300" viewBox="0 0 300 300">` +
+		`<rect x="0" y="0" width="300" height="300" fill="#FFFFFF"/>` +
+		`<g class="c"><g class="shape"><rect x="10" y="100" width="280" height="180" rx="12" fill="#f5f7fa"/></g>` +
+		`<text x="150" y="133" class="text" style="text-anchor:middle;font-size:28px"><tspan x="150" dy="0">多行标题第一行</tspan><tspan x="150" dy="32">第二行文字</tspan></text></g>` +
+		`<g class="edge"><path d="M 150 20 L 150 160" class="connection stroke-B1"/></g></svg></svg>`
+	out := spaceD2ModuleTitles(src)
+	m := regexp.MustCompile(`class="d2-title-plate" x="([-0-9.]+)" y="([-0-9.]+)" width="([-0-9.]+)" height="([-0-9.]+)"`).FindStringSubmatch(out)
+	if m == nil {
+		t.Fatalf("multi-line title was not covered:\n%s", out)
+	}
+	h, _ := strconv.ParseFloat(m[4], 64)
+	if h < 50 {
+		t.Fatalf("plate height %.1f only covers one line", h)
+	}
+	if !strings.Contains(out, `<tspan x="150" dy="0">多行标题第一行</tspan>`) {
+		t.Fatalf("line structure was not preserved:\n%s", out)
+	}
+}
+
+func TestD2ModuleTitlePlateStaysInsideContainer(t *testing.T) {
+	src := `<svg xmlns="http://www.w3.org/2000/svg"><svg class="d2-svg" width="300" height="300" viewBox="0 0 300 300">` +
+		`<rect x="0" y="0" width="300" height="300" fill="#FFFFFF"/>` +
+		`<g class="c"><g class="shape"><rect x="100" y="100" width="100" height="160" rx="12" fill="#f5f7fa"/></g>` +
+		`<text x="150" y="133" class="text" style="text-anchor:middle;font-size:28px">一个比容器还宽得多的模块标题文字</text></g>` +
+		`<g class="edge"><path d="M 150 20 L 150 160" class="connection stroke-B1"/></g></svg></svg>`
+	out := spaceD2ModuleTitles(src)
+	m := regexp.MustCompile(`class="d2-title-plate" x="([-0-9.]+)" y="[-0-9.]+" width="([-0-9.]+)"`).FindStringSubmatch(out)
+	if m == nil {
+		t.Fatalf("no plate:\n%s", out)
+	}
+	x, _ := strconv.ParseFloat(m[1], 64)
+	w, _ := strconv.ParseFloat(m[2], 64)
+	if x < 100 || x+w > 200 {
+		t.Fatalf("plate %.1f..%.1f must stay inside the module (100..200):\n%s", x, x+w, out)
+	}
+}
+
+func TestD2ModuleTitleWidthIgnoresEscapedMarkup(t *testing.T) {
+	src := `<svg xmlns="http://www.w3.org/2000/svg"><svg class="d2-svg" width="400" height="300" viewBox="0 0 400 300">` +
+		`<rect x="0" y="0" width="400" height="300" fill="#FFFFFF"/>` +
+		`<g class="c"><g class="shape"><rect x="20" y="100" width="360" height="160" rx="12" fill="#f5f7fa"/></g>` +
+		`<text x="200" y="133" class="text" style="text-anchor:middle;font-size:28px">A &amp; B</text></g>` +
+		`<g class="edge"><path d="M 200 20 L 200 160" class="connection stroke-B1"/></g></svg></svg>`
+	out := spaceD2ModuleTitles(src)
+	m := regexp.MustCompile(`class="d2-title-plate" x="[-0-9.]+" y="[-0-9.]+" width="([-0-9.]+)"`).FindStringSubmatch(out)
+	if m == nil {
+		t.Fatalf("no plate:\n%s", out)
+	}
+	w, _ := strconv.ParseFloat(m[1], 64)
+	// "A & B" is five glyphs: a 28px run should stay well under 120px.
+	if w > 120 {
+		t.Fatalf("plate width %.1f measured the escaped entity, not the text", w)
+	}
+}

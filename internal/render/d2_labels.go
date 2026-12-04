@@ -1,6 +1,7 @@
 package render
 
 import (
+	"html"
 	"math"
 	"regexp"
 	"sort"
@@ -232,6 +233,385 @@ func nudgeD2EdgeLabels(svg string) string {
 		svg = svg[:e.start] + e.text + svg[e.end:]
 	}
 	return svg
+}
+
+// D2 draws a container's title inside its top padding, in the same group as
+// the container itself and long before any connection. A route that enters the
+// module from above therefore runs straight over the title glyphs. The baked
+// SVG is post-processed a second time: every module title drops 4px away from
+// the top edge, and a title a route crosses is re-rendered above the diagram
+// on a semi-transparent copy of the container fill, which leaves the line as a
+// faint ghost instead of either slicing the text or disappearing entirely.
+
+const (
+	// d2TitleDrop is the extra distance, in px, between a module title and the
+	// top edge of its container.
+	d2TitleDrop = 4.0
+	// d2TitleCoverAlpha is the fill-opacity of the plate drawn under a covered
+	// title. Kept below 1 so the crossing line still reads as passing behind
+	// the label rather than being erased.
+	d2TitleCoverAlpha = "0.86"
+	d2TitlePadX       = 8.0
+	d2TitlePadY       = 3.0
+	d2TitleInset      = 3.0
+)
+
+var (
+	d2TitleRE    = regexp.MustCompile(`(?s)<g class="[^"]*"><g class="shape"><rect ([^>]*?)/></g><text ([^>]*)>(.*?)</text></g>`)
+	d2TspanRE    = regexp.MustCompile(`(?s)<tspan\b([^>]*)>(.*?)</tspan>`)
+	d2FontSizeRE = regexp.MustCompile(`font-size:\s*([-0-9.]+)px`)
+	d2AnchorRE   = regexp.MustCompile(`text-anchor:\s*(start|middle|end)`)
+	d2MarkupRE   = regexp.MustCompile(`(?s)<[^>]*>`)
+)
+
+// d2Box is an axis-aligned label box in SVG user units.
+type d2Box struct {
+	x1, y1, x2, y2 float64
+}
+
+// d2ContainerRect is the outline of a module (subgraph) the same way the baked
+// SVG carries it: a rounded rect with a fill that may be transparent when the
+// module is a subdivision of an outer one.
+type d2ContainerRect struct {
+	x, y, w, h float64
+	fill       string
+}
+
+type d2Title struct {
+	start, end int    // whole <text> element
+	attrs      string // <text> attributes, before the drop
+	content    string
+	box        d2Box // estimated glyph box, already dropped
+	cover      d2Box
+	fill       string
+	covered    bool
+}
+
+// spaceD2ModuleTitles drops module titles away from their container's top edge
+// and covers the routes that still cut through them.
+func spaceD2ModuleTitles(svg string) string {
+	matches := d2TitleRE.FindAllStringSubmatchIndex(svg, -1)
+	if len(matches) == 0 {
+		return svg
+	}
+
+	var containers []d2ContainerRect
+	for _, m := range d2RectRE.FindAllStringSubmatchIndex(svg, -1) {
+		attrs := svg[m[2]:m[3]]
+		if rx, ok := d2Number(attrs, "rx"); !ok || rx <= 0 {
+			continue
+		}
+		x, okX := d2Number(attrs, "x")
+		y, okY := d2Number(attrs, "y")
+		w, okW := d2Number(attrs, "width")
+		h, okH := d2Number(attrs, "height")
+		if !okX || !okY || !okW || !okH {
+			continue
+		}
+		containers = append(containers, d2ContainerRect{x: x, y: y, w: w, h: h, fill: d2Attr(attrs, "fill")})
+	}
+	background := d2BackgroundFill(svg)
+	routes := d2ConnectionPoints(svg)
+
+	var titles []*d2Title
+	for _, m := range matches {
+		rectAttrs := svg[m[2]:m[3]]
+		attrs := svg[m[4]:m[5]]
+		content := svg[m[6]:m[7]]
+		if rx, ok := d2Number(rectAttrs, "rx"); !ok || rx <= 0 {
+			continue
+		}
+		if !d2IsModuleTitle(attrs) {
+			continue
+		}
+		box, ok := d2TitleBox(attrs, content, d2TitleDrop)
+		if !ok {
+			continue
+		}
+		// The text anchor is always inside the module it labels, so the
+		// container is resolved from it rather than from the estimated box.
+		ax, _ := d2Number(attrs, "x")
+		ay, _ := d2Number(attrs, "y")
+		rect := d2ContainerAt(containers, d2Point{X: ax, Y: ay + d2TitleDrop})
+		t := &d2Title{
+			start:   m[4] - len("<text "),
+			end:     m[7] + len("</text>"),
+			attrs:   attrs,
+			content: content,
+			box:     box,
+			fill:    d2TitleFill(rect, containers, background),
+		}
+		t.cover = d2Box{
+			x1: box.x1 - d2TitlePadX, y1: box.y1 - d2TitlePadY,
+			x2: box.x2 + d2TitlePadX, y2: box.y2 + d2TitlePadY,
+		}
+		if rect != nil {
+			t.cover = t.cover.clamp(*rect)
+		}
+		t.covered = len(routes) > 0 && t.cover.x2-t.cover.x1 > 2 && t.cover.y2-t.cover.y1 > 2 &&
+			d2BoxCrosses(t.cover, routes)
+		titles = append(titles, t)
+	}
+	if len(titles) == 0 {
+		return svg
+	}
+
+	type edit struct {
+		start, end int
+		text       string
+	}
+	var edits []edit
+	var covers []*d2Title
+	for _, t := range titles {
+		if t.covered {
+			// The title is re-emitted at the end of the SVG, above the routes.
+			edits = append(edits, edit{start: t.start, end: t.end})
+			covers = append(covers, t)
+			continue
+		}
+		edits = append(edits, edit{
+			start: t.start,
+			end:   t.start + len("<text ") + len(t.attrs) + 1,
+			text:  "<text " + d2WithTranslate(t.attrs, 0, d2TitleDrop) + ">",
+		})
+	}
+	sort.Slice(edits, func(i, j int) bool { return edits[i].start > edits[j].start })
+	for _, e := range edits {
+		svg = svg[:e.start] + e.text + svg[e.end:]
+	}
+
+	if len(covers) == 0 {
+		return svg
+	}
+	end := d2InnerSVGEnd(svg)
+	if end < 0 {
+		return svg
+	}
+	var b strings.Builder
+	for _, c := range covers {
+		b.WriteString(`<g class="d2-title-cover"><rect class="d2-title-plate" x="` + d2f(c.cover.x1) +
+			`" y="` + d2f(c.cover.y1) +
+			`" width="` + d2f(c.cover.x2-c.cover.x1) +
+			`" height="` + d2f(c.cover.y2-c.cover.y1) +
+			`" rx="6" fill="` + c.fill + `" fill-opacity="` + d2TitleCoverAlpha + `"/><text ` +
+			d2WithTranslate(c.attrs, 0, d2TitleDrop) + `>` + c.content + `</text></g>`)
+	}
+	return svg[:end] + b.String() + svg[end:]
+}
+
+// d2IsModuleTitle reports whether a <text> carries a container label. D2 keeps
+// module titles unbolded, while node and edge labels are text-bold/text-italic.
+func d2IsModuleTitle(attrs string) bool {
+	class := " " + d2Attr(attrs, "class") + " "
+	return strings.Contains(class, " text ") &&
+		!strings.Contains(class, "text-bold") &&
+		!strings.Contains(class, "text-italic")
+}
+
+// d2TitleBox estimates the glyph box of a container title. D2 emits no
+// textLength, and the browser's own measurement is not available while baking,
+// so widths come from a per-rune advance table. The box only has to be good
+// enough to hide a route behind the label, so an over-estimate is harmless.
+func d2TitleBox(attrs, content string, drop float64) (d2Box, bool) {
+	x, okX := d2Number(attrs, "x")
+	y, okY := d2Number(attrs, "y")
+	if !okX || !okY {
+		return d2Box{}, false
+	}
+	size := 16.0
+	if m := d2FontSizeRE.FindStringSubmatch(attrs); m != nil {
+		if v, err := strconv.ParseFloat(m[1], 64); err == nil && v > 0 {
+			size = v
+		}
+	}
+
+	var baselines []float64
+	var lines []string
+	if tspans := d2TspanRE.FindAllStringSubmatch(content, -1); len(tspans) > 0 {
+		cursor := y + drop
+		for _, ts := range tspans {
+			dy, _ := d2Number(ts[1], "dy")
+			cursor += dy
+			baselines = append(baselines, cursor)
+			lines = append(lines, d2PlainText(ts[2]))
+		}
+	} else {
+		baselines = []float64{y + drop}
+		lines = []string{d2PlainText(content)}
+	}
+
+	width := 0.0
+	for _, line := range lines {
+		if w := d2LabelWidth(line, size); w > width {
+			width = w
+		}
+	}
+	// CJK glyphs fill the em box, so the label box reaches a full em above the
+	// baseline. Over-estimating upwards is harmless: the plate is the module's
+	// own colour and stays clamped inside it.
+	top := baselines[0] - size
+	bottom := baselines[len(baselines)-1] + size*0.22
+	anchor := "middle"
+	if m := d2AnchorRE.FindStringSubmatch(attrs); m != nil {
+		anchor = m[1]
+	}
+	box := d2Box{x1: x, y1: top, x2: x + width, y2: bottom}
+	switch anchor {
+	case "middle":
+		box.x1, box.x2 = x-width/2, x+width/2
+	case "end":
+		box.x1 = x - width
+	}
+	return box, true
+}
+
+// d2PlainText strips the inline markup D2 puts inside a <tspan> and decodes
+// the entities it escapes, so widths are measured on what the reader sees.
+func d2PlainText(s string) string {
+	return strings.TrimSpace(html.UnescapeString(d2MarkupRE.ReplaceAllString(s, "")))
+}
+
+// d2LabelWidth sums a rough advance width per rune, in ems. CJK and full-width
+// punctuation take a full em; Latin letters follow the usual proportional mix.
+func d2LabelWidth(line string, size float64) float64 {
+	var em float64
+	for _, r := range line {
+		em += d2RuneEm(r)
+	}
+	return em * size
+}
+
+func d2RuneEm(r rune) float64 {
+	switch {
+	case r == ' ' || r == '\u00a0':
+		return 0.28
+	case r >= 0x2E80: // CJK, kana, hangul and full-width punctuation
+		return 1
+	case r >= '0' && r <= '9':
+		return 0.56
+	case r >= 'A' && r <= 'Z':
+		return 0.67
+	case r >= 'a' && r <= 'z':
+		return 0.53
+	case strings.ContainsRune("iljItf.,:;|!'`()[]", r):
+		return 0.28
+	case strings.ContainsRune("mwMW@%&", r):
+		return 0.87
+	default:
+		return 0.5
+	}
+}
+
+func (b d2Box) clamp(r d2ContainerRect) d2Box {
+	return d2Box{
+		x1: math.Max(b.x1, r.x+d2TitleInset),
+		y1: math.Max(b.y1, r.y+d2TitleInset),
+		x2: math.Min(b.x2, r.x+r.w-d2TitleInset),
+		y2: math.Min(b.y2, r.y+r.h-d2TitleInset),
+	}
+}
+
+// d2ContainerAt returns the module a label sits in: the smallest container rect
+// that holds its anchor, which is the innermost subgraph when modules are
+// nested. The anchor, not the whole estimated box, decides: a title wider than
+// its module must still be pinned to that module's inside.
+func d2ContainerAt(containers []d2ContainerRect, at d2Point) *d2ContainerRect {
+	var best *d2ContainerRect
+	area := math.Inf(1)
+	for i := range containers {
+		c := &containers[i]
+		if at.X < c.x || at.X > c.x+c.w || at.Y < c.y || at.Y > c.y+c.h {
+			continue
+		}
+		if a := c.w * c.h; a < area {
+			area = a
+			best = c
+		}
+	}
+	return best
+}
+
+// d2TitleFill resolves the colour the plate must use so it blends into its own
+// module: the container's fill, then the nearest filled ancestor (nested
+// subgraphs are transparent), then the page background.
+func d2TitleFill(rect *d2ContainerRect, containers []d2ContainerRect, background string) string {
+	if rect != nil && d2IsSolidFill(rect.fill) {
+		return rect.fill
+	}
+	if rect != nil {
+		inner := d2Box{x1: rect.x, y1: rect.y, x2: rect.x + rect.w, y2: rect.y + rect.h}
+		var best *d2ContainerRect
+		area := math.Inf(1)
+		for i := range containers {
+			c := &containers[i]
+			if c == rect || !d2IsSolidFill(c.fill) {
+				continue
+			}
+			if inner.x1 < c.x || inner.x2 > c.x+c.w || inner.y1 < c.y || inner.y2 > c.y+c.h {
+				continue
+			}
+			if a := c.w * c.h; a < area {
+				area = a
+				best = c
+			}
+		}
+		if best != nil {
+			return best.fill
+		}
+	}
+	return background
+}
+
+func d2IsSolidFill(fill string) bool {
+	return fill != "" && fill != "none" && fill != "transparent"
+}
+
+// d2BackgroundFill reads the page colour from the full-canvas rect D2 paints
+// first.
+func d2BackgroundFill(svg string) string {
+	for _, m := range d2RectRE.FindAllStringSubmatchIndex(svg, -1) {
+		if fill := d2Attr(svg[m[2]:m[3]], "fill"); d2IsSolidFill(fill) {
+			return fill
+		}
+	}
+	return "#ffffff"
+}
+
+// d2ConnectionPoints samples every connection route so a label box can be
+// tested against them.
+func d2ConnectionPoints(svg string) []d2Point {
+	var points []d2Point
+	for _, m := range d2PathRE.FindAllStringSubmatchIndex(svg, -1) {
+		attrs := svg[m[2]:m[3]]
+		if !strings.Contains(d2Attr(attrs, "class"), "connection") {
+			continue
+		}
+		points = append(points, flattenD2Path(d2Attr(attrs, "d"))...)
+	}
+	return points
+}
+
+func d2BoxCrosses(box d2Box, points []d2Point) bool {
+	for _, p := range points {
+		if p.X >= box.x1 && p.X <= box.x2 && p.Y >= box.y1 && p.Y <= box.y2 {
+			return true
+		}
+	}
+	return false
+}
+
+// d2InnerSVGEnd is the offset of the closing tag of the diagram's own <svg>.
+// D2 nests that svg inside a wrapper svg, so the overlay must go before the
+// inner one to share its viewBox.
+func d2InnerSVGEnd(svg string) int {
+	outer := strings.LastIndex(svg, "</svg>")
+	if outer < 0 {
+		return -1
+	}
+	if inner := strings.LastIndex(svg[:outer], "</svg>"); inner >= 0 {
+		return inner
+	}
+	return outer
 }
 
 func d2WithTranslate(attrs string, dx, dy float64) string {

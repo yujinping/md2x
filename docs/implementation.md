@@ -24,6 +24,7 @@ internal/render/
   markdown.go                  goldmark + GFM + CJK 强调 + 图片内联 + Mermaid
   aggregate.go                 文件夹 → 单文件 HTML 聚合、跨文档锚点与链接改写
   diagram.go                   图表烘焙：D2/Chrome、双主题、缓存与回退
+  d2_labels.go                 D2 SVG 后处理：连线标签避让拐角、模块标题下移与底衬
   mermaid_d2.go                Mermaid flowchart/graph 子集 → D2
   template.go                  内置/外部模板加载、变量、占位符填充
   nav.go                       目录文件列表 HTML（DOC_TREE 注入）
@@ -179,8 +180,10 @@ md2x skill install --force    # 覆盖版本更新的本地副本
 - 转 D2 只覆盖 flowchart/graph 子集（节点、常见形状、subgraph、带标签/虚线/加粗边、方向）；遇到 `&`、非 flowchart 类型等直接返回不支持，回退 Mermaid。
 - 嵌套 subgraph 的节点 key 按整条容器链限定（`c_cloud.c_vpc.n_A`）；只拼一层会让 D2 把内层节点重新创建一遍，v1.8.2 修掉。
 - **按模块分色**：每个顶层 `subgraph` 按出现顺序拿一个调色板槽位（蓝/绿/琥珀/紫/青/玫瑰，共 6 组，超出循环）。组内节点用 `n_X.class: modN` 上色（fill / stroke / font-color / 圆角 8），容器用同色系更浅的填充 + 2px 虚线边框，嵌套 subgraph 只留虚线边框、填充透明——读起来是「同一模块的细分」而不是新模块。**跨模块连线**用出发模块的弱化色 + 2px 描边，模块内部连线保持中性，数据流向因此只在边界处显色；顶层未归组节点不着色。
-- 浅色与深色各有一套调色板：D2 本来就要烘两次（`--theme=1` 与 `--theme=200`），因此 `mermaidToD2Theme(src, dark)` 生成两份源码，缓存键取两份源码的哈希（`v6`），避免深色页面出现浅色块。
+- 浅色与深色各有一套调色板：D2 本来就要烘两次（`--theme=1` 与 `--theme=200`），因此 `mermaidToD2Theme(src, dark)` 生成两份源码，缓存键取两份源码的哈希（`v7`），避免深色页面出现浅色块。
 - D2 渲染调用 `d2 --theme=1/200 --layout=elk --elk-padding="[top=64,left=50,bottom=50,right=50]"`（ELK 不支持时自动退回默认 dagre，丢掉这个 padding），Chrome 渲染加载内嵌 Mermaid + ELK bundle，主题变量对齐 `catalog` 的纸/墨/松绿配色。ELK 默认的容器上内边距是 50px，D2 把模块标题画在这段内边距里；加到 64px 后标题与首个节点之间多出约 14px，从上方进入模块、指向内部节点的箭头落点不再贴着标题。
+- **模块标题离顶边 4px，穿标题的连线用半透明底衬盖住**：D2 把容器标题画在容器自己的组里、连线之前，从上方进入模块的箭头因此直接压在标题字形上。烘焙后的 SVG 再做一次后处理（`spaceD2ModuleTitles`，同样在 `internal/render/d2_labels.go`）：所有模块标题沿 y 下移 4px 拉开与顶边的距离；某条连线的采样点落进标题包围盒时，标题连同底色被重绘到 SVG 末尾——先画一张与容器填充同色的底衬（`fill-opacity=.86`，嵌套的透明容器取最近一层有填充的祖先，兜底取画布底色），底衬按容器内缩 3px 夹紧，再把标题文字重画在它上面。连线于是变成从标签背后穿过的淡痕：既不像原来那样把字形切断，也没有被完全抹掉。
+- 标题没有 `textLength` 可读，宽度按每个字符的近似字宽估算（CJK 与全角标点 1em、大写 0.67em、小写 0.53em、`iljt` 一类窄字 0.28em），实体已解码；估算偏保守，底衬比文字略宽是预期行为，端到端只影响「连线在标题附近被压淡的那一段」长度。
 - **连线标签避让拐角**：D2/ELK 把连线标签放在路径中点并挖掉标签下的连线；中点落在折角上时标签会压在拐角处。D2/ELK 没有标签百分比参数，所以烘焙出的 SVG 会做一次后处理（`internal/render/d2_labels.go`）：标签背景框命中折角时，沿所在路径滑动到最近的不压折角位置，同时移动 mask 里的挖孔矩形；直线上、没碰折角的标签不动。
 - 工具缺失、单图失败、超时都按图回退到 `<div class="mermaid">` 运行时；`--diagram mermaid` 完全跳过烘焙，`svg` 跳过 D2，`d2` 对缺失 CLI 给出 warning。
 - 烘焙结果按“工具 + 主题 + 源码”哈希缓存在 `~/Library/Caches/md2x/diagrams`（可用 `MD2X_CACHE_DIR` 改根目录），第二次导出同一批图接近零成本。
