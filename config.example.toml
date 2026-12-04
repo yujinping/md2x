@@ -1,0 +1,26 @@
+# md2x 用户默认值样例
+#
+# 把本文件复制到下面任一位置（只读取第一个存在的文件，不会合并）：
+#   1. $MD2X_CONFIG 指向的路径（显式指定；文件必须存在）
+#   2. $XDG_CONFIG_HOME/md2x/config.toml
+#   3. ~/.config/md2x/config.toml
+#   4. os.UserConfigDir()/md2x/config.toml
+#      （macOS 为 ~/Library/Application Support/md2x/config.toml）
+#
+# 只解析顶层 key = value：不支持 [section]、数组、多行值；
+# 未知键会被忽略；命令行参数始终优先于这里。
+# 完整说明与排错见 docs/configuration.md。
+
+# 默认模板：docs / catalog / paper / sample，或模板目录（或 template.html）的路径。
+# 不写时：单文件用 sample，文件夹聚合用 catalog。
+template = "catalog"
+
+# 首屏主题：auto / light / dark。auto 首屏为亮色，不跟随系统；读者点过主题按钮后以浏览器记录为准。
+theme = "light"
+
+# Mermaid 处理策略：auto（流程图优先 D2）、d2、svg、mermaid。
+diagram = "auto"
+
+# 仅影响 `md2x preview <目录>`：true 合并成一个 HTML，false 逐页输出 + 文件索引。
+# 写成 false / 0 / no / off / disabled 均表示关闭；拼错的值会被当成 true。
+bundle = true

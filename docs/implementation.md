@@ -135,9 +135,11 @@ md2x pdf --check                            # 只报告检测到的浏览器
 ```toml
 template = "catalog"
 theme = "light"
+diagram = "auto"
+bundle = true
 ```
 
-只解析顶层 `key = "value"`（支持注释、单双引号、裸值），只认 `template` / `theme` / `diagram` / `bundle`，未知键忽略。命令行参数优先于配置；配置里的非法 theme/diagram 会在启动时报错。实现见 `internal/config/config.go`。
+只解析顶层 `key = "value"`（支持注释、单双引号、裸值），只认 `template` / `theme` / `diagram` / `bundle`，未知键忽略。命令行参数优先于配置；配置里的非法 theme/diagram 会在启动时报错。`bundle` 只影响 `preview` 的目录输入，`render` 目录始终聚合。完整说明见 `docs/configuration.md`，样例见 `config.example.toml`。实现见 `internal/config/config.go`。
 
 ### templates / version / skill
 

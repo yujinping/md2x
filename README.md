@@ -98,6 +98,8 @@ bundle = true      # 文件夹预览默认合并成一个 HTML；false 恢复逐
 
 查找顺序：`$MD2X_CONFIG` → `$XDG_CONFIG_HOME/md2x/config.toml` → `~/.config/md2x/config.toml` → `os.UserConfigDir()/md2x/config.toml`（macOS 为 `~/Library/Application Support`）。只读取 `template`、`theme`、`diagram`、`bundle` 四个键；命令行参数始终优先。
 
+完整键表、TOML 子集的边界、项目级配置和排错见 [docs/configuration.md](docs/configuration.md)；可直接复制的样例是 [config.example.toml](config.example.toml)。
+
 `theme` 只决定**首屏**：四个模板的顶部（`catalog` 是抽屉品牌行，其余是正文顶部的品牌行）都有一枚主题按钮，默认亮，点一下在亮 / 暗之间交替，选择记在 `localStorage["md2x.theme"]`，下次打开沿用。`auto` 不再跟随系统 `prefers-color-scheme`，避免同一份文档在不同机器上两副面孔；打印时工具区自动隐藏。
 
 ### 图表：Mermaid → 静态 SVG / D2
@@ -223,6 +225,8 @@ internal/pdf/             Chromium 探测、CDP 打印、书签修复
 internal/preview/         缓存目录、文件夹索引、打开浏览器
 skills/mdx/                Agent Skill
 templates/                内置模板与运行时资源
+config.example.toml       用户配置样例（复制为 config.toml）
+docs/configuration.md     配置键、优先级、项目级配置与排错
 docs/implementation.md    实现说明与验收记录
 ```
 
