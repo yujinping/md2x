@@ -239,21 +239,18 @@ func nudgeD2EdgeLabels(svg string) string {
 // the container itself and long before any connection. A route that enters the
 // module from above therefore runs straight over the title glyphs. The baked
 // SVG is post-processed a second time: every module title drops 4px away from
-// the top edge, and a title a route crosses is re-rendered above the diagram
-// on a semi-transparent copy of the container fill, which leaves the line as a
-// faint ghost instead of either slicing the text or disappearing entirely.
+// the top edge, and a title a route crosses is re-rendered above the diagram.
+// The plate behind it repeats the container fill, so the solid line is erased
+// there; the same stretch of the route is then redrawn as a dash of at least
+// three segments, which reads as the line passing behind the label.
 
 const (
 	// d2TitleDrop is the extra distance, in px, between a module title and the
 	// top edge of its container.
-	d2TitleDrop = 4.0
-	// d2TitleCoverAlpha is the fill-opacity of the plate drawn under a covered
-	// title. Kept below 1 so the crossing line still reads as passing behind
-	// the label rather than being erased.
-	d2TitleCoverAlpha = "0.86"
-	d2TitlePadX       = 8.0
-	d2TitlePadY       = 3.0
-	d2TitleInset      = 3.0
+	d2TitleDrop  = 4.0
+	d2TitlePadX  = 8.0
+	d2TitlePadY  = 3.0
+	d2TitleInset = 3.0
 )
 
 var (
@@ -262,6 +259,7 @@ var (
 	d2FontSizeRE = regexp.MustCompile(`font-size:\s*([-0-9.]+)px`)
 	d2AnchorRE   = regexp.MustCompile(`text-anchor:\s*(start|middle|end)`)
 	d2MarkupRE   = regexp.MustCompile(`(?s)<[^>]*>`)
+	d2StyleRE    = regexp.MustCompile(`([a-z-]+)\s*:\s*([-0-9.]+)`)
 )
 
 // d2Box is an axis-aligned label box in SVG user units.
@@ -284,7 +282,16 @@ type d2Title struct {
 	box        d2Box // estimated glyph box, already dropped
 	cover      d2Box
 	fill       string
+	dashes     []string // dashed passes of the routes that cross the plate
 	covered    bool
+}
+
+// d2Route is one connection: its sampled geometry and the stroke it is drawn
+// with, so the dashed pass under a title can match the line it interrupts.
+type d2Route struct {
+	points []d2Point
+	stroke string
+	width  string
 }
 
 // spaceD2ModuleTitles drops module titles away from their container's top edge
@@ -311,7 +318,7 @@ func spaceD2ModuleTitles(svg string) string {
 		containers = append(containers, d2ContainerRect{x: x, y: y, w: w, h: h, fill: d2Attr(attrs, "fill")})
 	}
 	background := d2BackgroundFill(svg)
-	routes := d2ConnectionPoints(svg)
+	routes := d2ConnectionRoutes(svg)
 
 	var titles []*d2Title
 	for _, m := range matches {
@@ -348,8 +355,10 @@ func spaceD2ModuleTitles(svg string) string {
 		if rect != nil {
 			t.cover = t.cover.clamp(*rect)
 		}
-		t.covered = len(routes) > 0 && t.cover.x2-t.cover.x1 > 2 && t.cover.y2-t.cover.y1 > 2 &&
-			d2BoxCrosses(t.cover, routes)
+		if t.cover.x2-t.cover.x1 > 2 && t.cover.y2-t.cover.y1 > 2 {
+			t.dashes = d2CoverDashes(routes, t.cover)
+		}
+		t.covered = len(t.dashes) > 0
 		titles = append(titles, t)
 	}
 	if len(titles) == 0 {
@@ -393,8 +402,11 @@ func spaceD2ModuleTitles(svg string) string {
 			`" y="` + d2f(c.cover.y1) +
 			`" width="` + d2f(c.cover.x2-c.cover.x1) +
 			`" height="` + d2f(c.cover.y2-c.cover.y1) +
-			`" rx="6" fill="` + c.fill + `" fill-opacity="` + d2TitleCoverAlpha + `"/><text ` +
-			d2WithTranslate(c.attrs, 0, d2TitleDrop) + `>` + c.content + `</text></g>`)
+			`" rx="6" fill="` + c.fill + `"/>`)
+		for _, dash := range c.dashes {
+			b.WriteString(dash)
+		}
+		b.WriteString(`<text ` + d2WithTranslate(c.attrs, 0, d2TitleDrop) + `>` + c.content + `</text></g>`)
 	}
 	return svg[:end] + b.String() + svg[end:]
 }
@@ -577,27 +589,122 @@ func d2BackgroundFill(svg string) string {
 	return "#ffffff"
 }
 
-// d2ConnectionPoints samples every connection route so a label box can be
-// tested against them.
-func d2ConnectionPoints(svg string) []d2Point {
-	var points []d2Point
+// d2ConnectionRoutes samples every connection, keeping the stroke each one is
+// drawn with so the dashed pass can reuse it.
+func d2ConnectionRoutes(svg string) []d2Route {
+	var routes []d2Route
 	for _, m := range d2PathRE.FindAllStringSubmatchIndex(svg, -1) {
 		attrs := svg[m[2]:m[3]]
 		if !strings.Contains(d2Attr(attrs, "class"), "connection") {
 			continue
 		}
-		points = append(points, flattenD2Path(d2Attr(attrs, "d"))...)
+		points := flattenD2Path(d2Attr(attrs, "d"))
+		if len(points) < 2 {
+			continue
+		}
+		routes = append(routes, d2Route{
+			points: points,
+			stroke: d2Attr(attrs, "stroke"),
+			width:  d2StyleLength(attrs, "stroke-width"),
+		})
 	}
-	return points
+	return routes
 }
 
-func d2BoxCrosses(box d2Box, points []d2Point) bool {
-	for _, p := range points {
-		if p.X >= box.x1 && p.X <= box.x2 && p.Y >= box.y1 && p.Y <= box.y2 {
-			return true
+// d2StyleLength reads a px value out of a style attribute, e.g. stroke-width:2.
+func d2StyleLength(attrs, prop string) string {
+	for _, m := range d2StyleRE.FindAllStringSubmatch(attrs, -1) {
+		if m[1] == prop {
+			return m[2]
 		}
 	}
-	return false
+	return ""
+}
+
+// d2CoverDashes redraws the part of each route that falls inside a title plate.
+// At least three dashes span the plate, so the line still reads as continuing
+// behind the label instead of stopping at it.
+func d2CoverDashes(routes []d2Route, plate d2Box) []string {
+	var out []string
+	for _, route := range routes {
+		for _, run := range d2RunsInBox(route.points, plate) {
+			path := d2PolylinePath(run)
+			if path == "" {
+				continue
+			}
+			dash, gap := d2DashPattern(d2PolylineLength(run))
+			stroke := route.stroke
+			if stroke == "" {
+				stroke = "currentColor"
+			}
+			width := route.width
+			if width == "" {
+				width = "2"
+			}
+			out = append(out, `<path class="d2-title-dash" d="`+path+`" fill="none" stroke="`+stroke+
+				`" stroke-width="`+width+`" stroke-dasharray="`+dash+` `+gap+`" stroke-linecap="butt"/>`)
+		}
+	}
+	return out
+}
+
+// d2RunsInBox returns the contiguous runs of a sampled route that lie inside
+// box. A route may enter and leave more than once.
+func d2RunsInBox(points []d2Point, box d2Box) [][]d2Point {
+	var runs [][]d2Point
+	var cur []d2Point
+	for _, p := range points {
+		if p.X >= box.x1 && p.X <= box.x2 && p.Y >= box.y1 && p.Y <= box.y2 {
+			cur = append(cur, p)
+			continue
+		}
+		if len(cur) >= 2 {
+			runs = append(runs, cur)
+		}
+		cur = nil
+	}
+	if len(cur) >= 2 {
+		runs = append(runs, cur)
+	}
+	return runs
+}
+
+// d2PolylinePath turns a sampled run into a polyline, thinned out so a long
+// horizontal stretch does not bloat the SVG.
+func d2PolylinePath(points []d2Point) string {
+	if len(points) < 2 {
+		return ""
+	}
+	step := 1
+	if len(points) > 64 {
+		step = len(points)/64 + 1
+	}
+	var b strings.Builder
+	b.WriteString("M " + d2f(points[0].X) + " " + d2f(points[0].Y))
+	for i := step; i < len(points); i += step {
+		b.WriteString(" L " + d2f(points[i].X) + " " + d2f(points[i].Y))
+	}
+	if last := len(points) - 1; last%step != 0 {
+		b.WriteString(" L " + d2f(points[last].X) + " " + d2f(points[last].Y))
+	}
+	return b.String()
+}
+
+func d2PolylineLength(points []d2Point) float64 {
+	var total float64
+	for i := 1; i < len(points); i++ {
+		total += math.Hypot(points[i].X-points[i-1].X, points[i].Y-points[i-1].Y)
+	}
+	return total
+}
+
+// d2DashPattern fits at least three dashes into a covered run: the period is a
+// third of the run, of which the dash takes a little over half.
+func d2DashPattern(length float64) (string, string) {
+	period := math.Max(length/3.2, 6)
+	dash := math.Max(period*0.58, 3)
+	gap := math.Max(period-dash, 1.5)
+	return d2f(dash), d2f(gap)
 }
 
 // d2InnerSVGEnd is the offset of the closing tag of the diagram's own <svg>.

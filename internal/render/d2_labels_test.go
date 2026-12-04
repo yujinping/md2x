@@ -84,11 +84,11 @@ func TestD2ModuleTitleDropsAndCoversCrossingRoute(t *testing.T) {
 	if n := strings.Count(out, ">边缘计量面</text>"); n != 1 {
 		t.Fatalf("title should be drawn once, got %d copies", n)
 	}
-	if !strings.Contains(out, `fill-opacity="0.86"`) {
-		t.Fatalf("no semi-transparent plate:\n%s", out)
-	}
 	if !strings.Contains(out, `class="d2-title-plate" x="`) || !strings.Contains(out, `fill="#f5f7fa"`) {
 		t.Fatalf("plate should reuse the container fill:\n%s", out)
+	}
+	if strings.Contains(out, `fill-opacity`) {
+		t.Fatalf("plate must be opaque so the dashes sit on a clean fill:\n%s", out)
 	}
 	if !strings.Contains(out, `transform="translate(0 4)"`) {
 		t.Fatalf("title was not dropped 4px:\n%s", out)
@@ -129,10 +129,13 @@ func TestD2ModuleTitleCoverUsesAncestorFill(t *testing.T) {
 		`<text x="160" y="149" class="text" style="text-anchor:middle;font-size:24px">内层模块</text></g>` +
 		`<g class="edge"><path d="M 160 60 L 160 250" class="connection stroke-B1"/></g></svg></svg>`
 	out := spaceD2ModuleTitles(src)
-	if n := strings.Count(out, `fill-opacity="0.86"`); n != 2 {
+	if n := strings.Count(out, `class="d2-title-plate"`); n != 2 {
 		t.Fatalf("both titles are crossed by the route, got %d plates:\n%s", n, out)
 	}
-	if !strings.Contains(out, `fill="#232A3A" fill-opacity="0.86"`) {
+	if n := strings.Count(out, `class="d2-title-dash"`); n != 2 {
+		t.Fatalf("both covers need a dashed pass, got %d:\n%s", n, out)
+	}
+	if !strings.Contains(out, `fill="#232A3A"`) {
 		t.Fatalf("transparent container should borrow the ancestor fill:\n%s", out)
 	}
 }
@@ -190,5 +193,68 @@ func TestD2ModuleTitleWidthIgnoresEscapedMarkup(t *testing.T) {
 	// "A & B" is five glyphs: a 28px run should stay well under 120px.
 	if w > 120 {
 		t.Fatalf("plate width %.1f measured the escaped entity, not the text", w)
+	}
+}
+
+func TestD2ModuleTitleCoverRedrawsRouteAsDashes(t *testing.T) {
+	out := spaceD2ModuleTitles(testD2ContainerSVG)
+	dashRE := regexp.MustCompile(`<path class="d2-title-dash" d="([^"]*)" fill="none" stroke="([^"]*)" stroke-width="([^"]*)" stroke-dasharray="([-0-9.]+) ([-0-9.]+)"`)
+	m := dashRE.FindStringSubmatch(out)
+	if m == nil {
+		t.Fatalf("covered route was not redrawn as a dash:\n%s", out)
+	}
+	if m[2] != "#0A0F25" || m[3] != "2" {
+		t.Fatalf("dash should reuse the connection stroke, got %q/%q", m[2], m[3])
+	}
+	nums := regexp.MustCompile(`[-0-9.]+`).FindAllString(m[1], -1)
+	if len(nums) < 4 {
+		t.Fatalf("dash path has no geometry: %q", m[1])
+	}
+	top, _ := strconv.ParseFloat(nums[1], 64)
+	bottom, _ := strconv.ParseFloat(nums[len(nums)-1], 64)
+
+	plateRE := regexp.MustCompile(`class="d2-title-plate" x="[-0-9.]+" y="([-0-9.]+)" width="[-0-9.]+" height="([-0-9.]+)"`)
+	plate := plateRE.FindStringSubmatch(out)
+	if plate == nil {
+		t.Fatal("no plate")
+	}
+	py, _ := strconv.ParseFloat(plate[1], 64)
+	ph, _ := strconv.ParseFloat(plate[2], 64)
+	if math.Abs(top-py) > 2 || math.Abs(bottom-(py+ph)) > 2 {
+		t.Fatalf("dash %.1f..%.1f should span the plate %.1f..%.1f", top, bottom, py, py+ph)
+	}
+
+	dash, _ := strconv.ParseFloat(m[4], 64)
+	gap, _ := strconv.ParseFloat(m[5], 64)
+	if dashes := ph / (dash + gap); dashes < 3 {
+		t.Fatalf("plate only fits %.2f dashes (dash %.1f gap %.1f, height %.1f)", dashes, dash, gap, ph)
+	}
+
+	// Paint order inside the cover group: plate, then the dashes, then the text.
+	plateAt := strings.Index(out, `class="d2-title-plate"`)
+	dashAt := strings.Index(out, `class="d2-title-dash"`)
+	textAt := strings.Index(out, `>边缘计量面</text>`)
+	if !(plateAt < dashAt && dashAt < textAt) {
+		t.Fatalf("wrong stacking: plate %d dash %d text %d", plateAt, dashAt, textAt)
+	}
+}
+
+func TestD2ModuleTitleDashCountGrowsWithPlate(t *testing.T) {
+	for _, height := range []float64{18, 40, 90} {
+		plate := d2Box{x1: 0, y1: 0, x2: 200, y2: height}
+		route := d2Route{points: appendSegment(nil, d2Point{X: 100, Y: -50}, d2Point{X: 100, Y: height + 50})}
+		dashes := d2CoverDashes([]d2Route{route}, plate)
+		if len(dashes) != 1 {
+			t.Fatalf("height %.0f: want one dash pass, got %d", height, len(dashes))
+		}
+		m := regexp.MustCompile(`stroke-dasharray="([-0-9.]+) ([-0-9.]+)"`).FindStringSubmatch(dashes[0])
+		if m == nil {
+			t.Fatalf("height %.0f: no dash pattern in %s", height, dashes[0])
+		}
+		dash, _ := strconv.ParseFloat(m[1], 64)
+		gap, _ := strconv.ParseFloat(m[2], 64)
+		if got := height / (dash + gap); got < 3 {
+			t.Fatalf("height %.0f only fits %.2f dashes", height, got)
+		}
 	}
 }
