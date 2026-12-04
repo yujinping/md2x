@@ -180,7 +180,7 @@ md2x skill install --force    # 覆盖版本更新的本地副本
 - 转 D2 只覆盖 flowchart/graph 子集（节点、常见形状、subgraph、带标签/虚线/加粗边、方向）；遇到 `&`、非 flowchart 类型等直接返回不支持，回退 Mermaid。subgraph 标签与节点标签走同一套 `normalizeD2Label`，因此 `subgraph edge["边缘计量面<br/>与风控"]` 会变成两行标题（v1.8.9 修掉，之前 `<br/>` 被当字面量画出来）。
 - 嵌套 subgraph 的节点 key 按整条容器链限定（`c_cloud.c_vpc.n_A`）；只拼一层会让 D2 把内层节点重新创建一遍，v1.8.2 修掉。
 - **按模块分色**：每个顶层 `subgraph` 按出现顺序拿一个调色板槽位（蓝/绿/琥珀/紫/青/玫瑰，共 6 组，超出循环）。组内节点用 `n_X.class: modN` 上色（fill / stroke / font-color / 圆角 8），容器用同色系更浅的填充 + 2px 虚线边框，嵌套 subgraph 只留虚线边框、填充透明——读起来是「同一模块的细分」而不是新模块。**跨模块连线**用出发模块的弱化色 + 2px 描边，模块内部连线保持中性，数据流向因此只在边界处显色；顶层未归组节点不着色。
-- 浅色与深色各有一套调色板：D2 本来就要烘两次（`--theme=1` 与 `--theme=200`），因此 `mermaidToD2Theme(src, dark)` 生成两份源码，缓存键取两份源码的哈希（`v7`），避免深色页面出现浅色块。
+- 浅色与深色各有一套调色板：D2 本来就要烘两次（`--theme=1` 与 `--theme=200`），因此 `mermaidToD2Theme(src, dark)` 生成两份源码，缓存键取两份源码的哈希（`v8`），避免深色页面出现浅色块。
 - D2 渲染调用 `d2 --theme=1/200 --layout=elk --elk-padding="[top=64,left=50,bottom=50,right=50]"`（ELK 不支持时自动退回默认 dagre，丢掉这个 padding），Chrome 渲染加载内嵌 Mermaid + ELK bundle，主题变量对齐 `catalog` 的纸/墨/松绿配色。ELK 默认的容器上内边距是 50px，D2 把模块标题画在这段内边距里；加到 64px 后标题与首个节点之间多出约 14px，从上方进入模块、指向内部节点的箭头落点不再贴着标题。
 - **模块标题离顶边 4px；穿标题的连线改画成 3–4 段虚线**：D2 把容器标题画在容器自己的组里、连线之前，从上方进入模块的箭头因此直接压在标题字形上。烘焙后的 SVG 再做一次后处理（`spaceD2ModuleTitles`，同样在 `internal/render/d2_labels.go`）：所有模块标题沿 y 下移 4px 拉开与顶边的距离；某条连线的采样点落进标题包围盒时，标题连同底色被重绘到 SVG 末尾——先画一张与容器填充同色的**不透明**底衬（在容器底色上完全隐形，实线画在它下面会被整段遮掉；嵌套的透明容器取最近一层有填充的祖先，兜底取画布底色），底衬按容器内缩 3px 夹紧；再用连线自己的颜色和线宽，把落在底衬里的那段路径重画成虚线（`d2RunsInBox` 按连续区间切段），一个周期取这段长度的 1/3.4、实线占 62%，所以至少 3 段、通常 4 段；最后把标题文字画在最上面。连线因此变成从标签背后穿过的 3–4 段虚线：既不像原来那样切断字形，也不像半透明底衬那样只留一道若有若无的淡痕。
 - 标题没有 `textLength` 可读，宽度按每个字符的近似字宽估算（CJK 与全角标点 1em、大写 0.67em、小写 0.53em、`iljt` 一类窄字 0.28em），实体已解码；估算偏保守，底衬比文字略宽是预期行为，端到端只影响「连线在标题附近被压淡的那一段」长度。
@@ -259,7 +259,7 @@ CI：
 3. **字体/模板保真**：Markdown 的排版依赖模板与系统字体；与归档的 Rust 输出做像素级对比尚未自动化。`sample`/`paper` 也没有 highlight.js，需要语法着色时用 `docs` / `catalog` 模板。
 4. **MCP**：本版未实现；CLI + skill 已覆盖 AI 调用面，后续可按官方 Go SDK 加薄适配。
 5. **文件夹资源**：图片已内联；PDF/附件等非图片相对链接尚未复制到缓存目录。
-6. **发布**：当前版本 `1.8.8`；跨平台二进制由 Go CI 构建，tag 时自动生成 `SHA256SUMS.txt` 并按 `.github/release-notes/<tag>.md` 创建 GitHub Release；发版后用 `scripts/install-local.sh` 把新版本装到 `~/.local/bin/md2x`、用 `md2x skill install` 更新 `~/.agents/skills/mdx/SKILL.md`；Homebrew/npm 分发、`md2x skill install` 的默认目录约定待定。
+6. **发布**：当前版本 `1.8.9`；跨平台二进制由 Go CI 构建，tag 时自动生成 `SHA256SUMS.txt` 并按 `.github/release-notes/<tag>.md` 创建 GitHub Release；发版后用 `scripts/install-local.sh` 把新版本装到 `~/.local/bin/md2x`、用 `md2x skill install` 更新 `~/.agents/skills/mdx/SKILL.md`；Homebrew/npm 分发、`md2x skill install` 的默认目录约定待定。
 
 ## 7. 验收清单
 

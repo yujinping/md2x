@@ -407,8 +407,8 @@ func writeDiagramCache(prefix, theme, source, svg string) {
 func renderD2Cached(d2Bin, src, darkSrc string) (diagramSVG, error) {
 	var svg diagramSVG
 	key := src + "\x00" + darkSrc
-	light := readDiagramCache("d2-light", "v7", key)
-	dark := readDiagramCache("d2-dark", "v7", key)
+	light := readDiagramCache("d2-light", "v8", key)
+	dark := readDiagramCache("d2-dark", "v8", key)
 	if light != "" {
 		svg.light = light
 		svg.dark = dark
@@ -422,12 +422,12 @@ func renderD2Cached(d2Bin, src, darkSrc string) (diagramSVG, error) {
 	if err != nil {
 		return svg, err
 	}
-	writeDiagramCache("d2-light", "v7", key, svg.light)
+	writeDiagramCache("d2-light", "v8", key, svg.light)
 	svg.dark, _ = runD2(d2Bin, darkSrc, 200)
 	if svg.dark == "" {
 		svg.dark = svg.light
 	} else {
-		writeDiagramCache("d2-dark", "v7", key, svg.dark)
+		writeDiagramCache("d2-dark", "v8", key, svg.dark)
 	}
 	return svg, nil
 }
