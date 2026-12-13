@@ -32,10 +32,6 @@ CI 在 `.github/workflows/go.yml`：push 到任意分支跑 build/vet/race-test�
    ./scripts/install-local.sh   # build 后 install 到 ~/.local/bin/md2x 并打印 version --json
    ```
    发版结束的标志是 `md2x version --json` 已等于新版本。
-7. **gitee 镜像**（可选，代理常挂）：默认 `git push gitee` 会因 `127.0.0.1:7897` 代理失败，绕过代理直连：
-   ```bash
-   git -c http.proxy= -c https.proxy= push https://gitee.com/yujinping8620/md2x.git main v<version>
-   ```
 
 ## Git hooks
 
@@ -49,4 +45,5 @@ CI 在 `.github/workflows/go.yml`：push 到任意分支跑 build/vet/race-test�
 
 - 不改 `bin/`、`.gocache/` 等本地产物，不提交密钥。
 - 图表改动要跑真浏览器验证（headless Chrome 截图 + 交互探测），不能只跑单测。
-- 发版后工作区必须干净，tag、`origin/main`、`gitee/main` 指向同一提交。
+- 唯一主仓库为 GitHub（`origin`），不再维护 gitee 镜像。
+- 发版后工作区必须干净，tag 与 `origin/main` 指向同一提交。
