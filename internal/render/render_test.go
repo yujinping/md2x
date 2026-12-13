@@ -55,7 +55,7 @@ func TestRewriteLinks(t *testing.T) {
 }
 
 func TestTemplatesRender(t *testing.T) {
-	for _, id := range []string{"sample", "docs", "catalog", "paper"} {
+	for _, id := range []string{"sample", "docs", "catalog", "paper", "embed"} {
 		tpl, err := LoadTemplate(id)
 		if err != nil {
 			t.Fatalf("%s: %v", id, err)

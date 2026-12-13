@@ -82,11 +82,42 @@ md2x skill install --force   # 明确用当前二进制覆盖更新的本地副�
 # 查看当前读取的配置文件、每个键的取值与来源（文件 / 内置默认）
 md2x config
 md2x config --json
+
+# 宿主 iframe 预览：无外壳页面，HTML 走 stdout，元数据走 stderr
+md2x render doc.md -o - --embed --theme dark --meta=stderr --no-config --root .
+md2x capabilities --json   # 能力探测：features / templates / limits / bridge_version
 ```
 
 `render` 默认输出到输入文件同目录、扩展名换成 `.html`；输入是文件夹时改为聚合导出，默认输出 `<文件夹名>.html`（如 `docs/` → `docs.html`）；`-o -` 把 HTML 写到 stdout。聚合默认使用 `catalog` 模板，侧栏「目录文件」是页内锚点，右侧连续展示全部文档。文件夹渲染可用 `--exclude`（可重复）跳过文件或子目录：`drafts/` 排除整棵子树，`CHANGELOG.md` 或 `*.dbml` 按名字匹配任意层级。
 
 聚合页的浏览器标签页标题跟随当前文档：`<当前文档标题> · <--title 值>`（没给 `--title` 时后缀是目录名），滚动或点侧栏切篇即变；打印/导出 PDF 时保留整份合集的标题，因为那时对象是整份文件而不是某一篇。`--no-bundle` 逐页模式每页本来就只有一篇，标签页标题即该篇标题，无需后缀。
+
+### 嵌入式预览（宿主 iframe）
+
+给编辑器/桌面宿主在右栏 iframe 里预览 Markdown 用。输出仍是完整 HTML，但没有 md2x 外壳（顶栏、品牌、目录侧栏、主题按钮、SEO 元信息），主题在渲染时固定，页面通过 `postMessage` 和父页面同步高度、主题与本地链接：
+
+```bash
+md2x render /abs/doc.md -o - --embed --theme dark --meta=stderr --no-config --root /abs/workspace
+```
+
+- `--embed`：无外壳页面；`--theme auto` 解析为 `light`；默认 `--link-mode=message`、输出上限 16 MiB；显式 `--template` 仍优先（bridge 会补注入）；
+- `--meta=stderr`：stdout 只写 HTML，stderr 一行 JSON（`bytes`、`sha256`、`warnings`、`has_mermaid`、`diagram`、`embed`、`link_mode`、`elapsed_ms`）；与 `--json` 互斥；
+- `--no-config`：完全不读 `$MD2X_CONFIG` 与各平台的 `config.toml`；
+- `--root` / `--strict-root`：本地图片与本地链接只允许在目录内解析（含 `../`、绝对路径、symlink 逃逸）；默认只 warning 且不读取，strict 返回 `root_escape`；
+- `--max-output`：字节数，或 `KiB/MiB/GiB`（1024 进制）、`KB/MB/GB`（1000 进制）；超限返回 `output_too_large`，不写部分 HTML；
+- `--no-network`：md2x 不主动抓取外部资源，外链 URL 原样保留，交给宿主 CSP；
+- `--link-mode=message`：本地 `.md` / `.markdown` / `.dbml` 链接保留可读 `href` 并加 `data-md2x-href`，bridge 拦截点击后发送 `md2x:link`；外链补 `target="_blank" rel="noopener noreferrer"`；纯锚点 `#x` 不拦截。
+
+bridge 协议（父页面用 `event.source === iframe.contentWindow` 校验；sandbox 后 `event.origin` 为 `"null"`，不要做 origin 白名单）：
+
+| 方向 | 消息 |
+| --- | --- |
+| iframe → parent | `md2x:ready {version, theme, embed, bridge_version}`、`md2x:height {height}`、`md2x:link {href, kind, anchor, external}` |
+| parent → iframe | `md2x:theme {theme: "light" \| "dark"}` |
+
+`md2x capabilities --json` 返回 `features`（含 `embed`、`meta_stderr`、`root` 等布尔值）、`templates`、`diagram_modes`、`bridge_version` 与 `limits`；命令本身不读配置、不渲染。
+
+`--embed` 目前只支持 Markdown，DBML 会返回 `code:"unsupported"`。嵌入页不读写 `localStorage`，但**默认保留 Markdown 原始 HTML**（`WithUnsafe`），宿主必须使用 `sandbox="allow-scripts"`（不加 `allow-same-origin`）并配严格 CSP。
 
 ### 默认模板与主题
 
@@ -173,6 +204,8 @@ d2 不在 PATH 时可用 `MD2X_D2=/path/to/d2` 指定；Chrome 可用 `MD2X_CHRO
 ```
 
 退出码：`0` 成功，`1` 渲染/IO 失败，`2` 用法错误。
+
+失败时 JSON 会多一个稳定的 `code`（`usage` / `input` / `render` / `config` / `root_escape` / `output_too_large` / `dependency_missing` / `unsupported`），需要定位时还有可选的 `details`；旧脚本只看 `ok` / `error` / 退出码不受影响。
 
 ### 预览缓存
 

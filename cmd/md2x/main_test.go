@@ -1,6 +1,9 @@
 package main
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"os"
@@ -459,5 +462,213 @@ func TestCLIPreviewBundlesWithoutConfig(t *testing.T) {
 	}
 	if payload.Kind != "bundle" {
 		t.Fatalf("kind = %q, want bundle", payload.Kind)
+	}
+}
+
+func TestParseByteSize(t *testing.T) {
+	cases := []struct {
+		in   string
+		want int64
+		ok   bool
+	}{
+		{"", 0, true},
+		{"0", 0, true},
+		{"1024", 1024, true},
+		{"8KiB", 8 << 10, true},
+		{"16MiB", 16 << 20, true},
+		{"1giB", 1 << 30, true},
+		{"2KB", 2000, true},
+		{"3MB", 3000000, true},
+		{"1.5MiB", 0, false},
+		{"-1", 0, false},
+		{"8XiB", 0, false},
+		{"MiB", 0, false},
+	}
+	for _, c := range cases {
+		got, err := parseByteSize(c.in)
+		if c.ok && err != nil {
+			t.Errorf("parseByteSize(%q) error: %v", c.in, err)
+			continue
+		}
+		if !c.ok {
+			if err == nil {
+				t.Errorf("parseByteSize(%q) = %d, want error", c.in, got)
+			}
+			continue
+		}
+		if got != c.want {
+			t.Errorf("parseByteSize(%q) = %d, want %d", c.in, got, c.want)
+		}
+	}
+}
+
+func captureRunBoth(t *testing.T, args ...string) (string, string, int) {
+	t.Helper()
+	oldOut, oldErr := os.Stdout, os.Stderr
+	outR, outW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	errR, errW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var outBuf, errBuf bytes.Buffer
+	outDone, errDone := make(chan struct{}), make(chan struct{})
+	go func() { _, _ = io.Copy(&outBuf, outR); close(outDone) }()
+	go func() { _, _ = io.Copy(&errBuf, errR); close(errDone) }()
+	os.Stdout, os.Stderr = outW, errW
+	code := run(args)
+	_ = outW.Close()
+	_ = errW.Close()
+	os.Stdout, os.Stderr = oldOut, oldErr
+	<-outDone
+	<-errDone
+	return outBuf.String(), errBuf.String(), code
+}
+
+func TestCLIEmbedMetaStderr(t *testing.T) {
+	dir := t.TempDir()
+	input := filepath.Join(dir, "a.md")
+	if err := os.WriteFile(input, []byte("# Hi\n\n[guide](guide.md)\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stdout, stderr, code := captureRunBoth(t, "render", input, "-o", "-", "--embed", "--meta=stderr", "--no-config")
+	if code != 0 {
+		t.Fatalf("exit = %d, stderr=%s", code, stderr)
+	}
+	if !strings.HasPrefix(stdout, "<!DOCTYPE html>") {
+		t.Fatalf("stdout is not HTML: %.80q", stdout)
+	}
+	if strings.Contains(stdout, `"ok":true`) {
+		t.Error("metadata leaked into stdout")
+	}
+	var meta struct {
+		OK       bool   `json:"ok"`
+		Kind     string `json:"kind"`
+		Bytes    int    `json:"bytes"`
+		SHA256   string `json:"sha256"`
+		Embed    bool   `json:"embed"`
+		LinkMode string `json:"link_mode"`
+	}
+	if err := json.Unmarshal([]byte(stderr), &meta); err != nil {
+		t.Fatalf("stderr is not JSON: %v (%q)", err, stderr)
+	}
+	if !meta.OK || meta.Kind != "markdown" || !meta.Embed || meta.LinkMode != "message" {
+		t.Fatalf("meta = %+v", meta)
+	}
+	if meta.Bytes != len(stdout) {
+		t.Errorf("bytes = %d, stdout is %d", meta.Bytes, len(stdout))
+	}
+	sum := sha256.Sum256([]byte(stdout))
+	if meta.SHA256 != hex.EncodeToString(sum[:]) {
+		t.Errorf("sha256 mismatch")
+	}
+	if strings.Contains(stdout, `data-md2x-href="guide.md"`) == false {
+		t.Error("message link mode not applied")
+	}
+}
+
+func TestCLIEmbedNoConfig(t *testing.T) {
+	dir := t.TempDir()
+	input := filepath.Join(dir, "a.md")
+	if err := os.WriteFile(input, []byte("# Hi\n\ntext\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(dir, "config.toml")
+	if err := os.WriteFile(cfg, []byte("template = \"docs\"\ntheme = \"dark\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old, had := os.LookupEnv("MD2X_CONFIG")
+	os.Setenv("MD2X_CONFIG", cfg)
+	t.Cleanup(func() {
+		if had {
+			os.Setenv("MD2X_CONFIG", old)
+		} else {
+			os.Unsetenv("MD2X_CONFIG")
+		}
+	})
+
+	stdout, stderr, code := captureRunBoth(t, "render", input, "-o", "-", "--embed", "--no-config")
+	if code != 0 {
+		t.Fatalf("exit = %d, stderr=%s", code, stderr)
+	}
+	if !strings.Contains(stdout, `data-md2x-embed="1"`) {
+		t.Error("--no-config did not pick the embed template")
+	}
+
+	stdout, _, code = captureRunBoth(t, "render", input, "-o", "-", "--embed")
+	if code != 0 {
+		t.Fatal("config render failed")
+	}
+	if !strings.Contains(stdout, `class="sidebar"`) {
+		t.Error("user config template was not applied without --no-config")
+	}
+	if !strings.Contains(stdout, `data-theme="dark"`) {
+		t.Error("user config theme was not applied")
+	}
+}
+
+func TestCLICapabilitiesJSON(t *testing.T) {
+	stdout, _, code := captureRunBoth(t, "capabilities", "--json")
+	if code != 0 {
+		t.Fatalf("exit = %d", code)
+	}
+	var caps struct {
+		OK            bool            `json:"ok"`
+		Command       string          `json:"command"`
+		Version       string          `json:"version"`
+		BridgeVersion int             `json:"bridge_version"`
+		Features      map[string]bool `json:"features"`
+		Templates     []string        `json:"templates"`
+		Limits        map[string]int64
+	}
+	if err := json.Unmarshal([]byte(stdout), &caps); err != nil {
+		t.Fatalf("invalid JSON: %v", err)
+	}
+	if !caps.OK || caps.Command != "capabilities" || caps.BridgeVersion != 1 {
+		t.Fatalf("caps = %+v", caps)
+	}
+	if !caps.Features["embed"] || caps.Features["fragment"] {
+		t.Errorf("features = %v", caps.Features)
+	}
+	if caps.Limits["max_output_bytes"] != 16<<20 {
+		t.Errorf("limits = %v", caps.Limits)
+	}
+	found := false
+	for _, id := range caps.Templates {
+		if id == "embed" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("embed template missing from %v", caps.Templates)
+	}
+}
+
+func TestCLIMaxOutputJSON(t *testing.T) {
+	dir := t.TempDir()
+	input := filepath.Join(dir, "a.md")
+	if err := os.WriteFile(input, []byte("# Hi\n\ntext\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	output := filepath.Join(dir, "a.html")
+	stdout, _, code := captureRunBoth(t, "render", input, "-o", output, "--json", "--max-output", "100")
+	if code != 1 {
+		t.Fatalf("exit = %d", code)
+	}
+	var payload struct {
+		OK    bool   `json:"ok"`
+		Code  string `json:"code"`
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &payload); err != nil {
+		t.Fatalf("invalid JSON %q: %v", stdout, err)
+	}
+	if payload.OK || payload.Code != "output_too_large" {
+		t.Fatalf("payload = %+v", payload)
+	}
+	if _, err := os.Stat(output); err == nil {
+		t.Error("output file must not be written when the cap is exceeded")
 	}
 }

@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="{{THEME_LOCK}}" data-md2x-embed="1" data-md2x-version="{{VERSION}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="generator" content="md2x v{{VERSION}}">
+<title>{{TITLE}}</title>
+<style>{{GITHUB_MD_CSS}}</style>
+<style>
+  /* ===== 嵌入模板：给宿主 iframe 用的无外壳页面 =====
+     没有顶栏、品牌行、目录侧栏、主题按钮与 SEO 元信息；
+     主题由 data-theme 固定，父页面通过 postMessage 切换（见 bridge）。 */
+  :root {
+    --fg: #1f2328;
+    --fg-dim: #59636e;
+    --border: #d1d9e0;
+    --accent: #0969da;
+    --doc-font-size: 15.5px;
+    --code-bg: #f6f8fa;
+  }
+  html[data-theme="dark"] {
+    --fg: #e6edf3;
+    --fg-dim: #9198a1;
+    --border: #30363d;
+    --accent: #4493f8;
+    --code-bg: #161b22;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    color: var(--fg);
+  }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+      "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .markdown-body {
+    max-width: none;
+    padding: 16px 20px 32px;
+    font-size: var(--doc-font-size);
+    line-height: 1.75;
+    color: var(--fg);
+    background: transparent;
+    --color-fg-default: var(--fg);
+    --color-fg-muted: var(--fg-dim);
+    --color-canvas-default: transparent;
+    --color-canvas-subtle: var(--code-bg);
+    --color-border-default: var(--border);
+    --color-border-muted: var(--border);
+    --color-neutral-muted: rgba(127, 127, 127, .16);
+    --color-accent-fg: var(--accent);
+  }
+  .markdown-body h1, .markdown-body h2, .markdown-body h3 { letter-spacing: -0.01em; }
+  .markdown-body h1:first-child { margin-top: 0; }
+  .markdown-body h2, .markdown-body h3 { scroll-margin-top: 12px; }
+  .markdown-body h2 {
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 6px;
+  }
+  .markdown-body a { color: var(--accent); }
+  .markdown-body img { max-width: 100%; height: auto; }
+  .markdown-body pre {
+    border-radius: 8px;
+    overflow-x: auto;
+  }
+  .markdown-body :not(pre) > code { border-radius: 4px; }
+  .markdown-body table th { background: var(--code-bg); }
+  .ext-missing {
+    color: var(--fg-dim);
+    cursor: default;
+    border-bottom: 1px dashed var(--border);
+  }
+  .ext-missing .ext-missing-path {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 0.9em;
+    margin-left: 2px;
+    opacity: 0.85;
+  }
+  .mermaid { display: flex; justify-content: center; margin: 1.25rem 0; overflow-x: auto; }
+  .mermaid svg { max-width: 100%; height: auto; }
+  {{WIDTH_VARS}}
+  @media print {
+    .markdown-body { padding: 0; }
+    .markdown-body a { color: inherit; text-decoration: underline; }
+    .markdown-body pre, .markdown-body table, .markdown-body blockquote { break-inside: avoid; }
+  }
+</style>
+<style>{{VARS_CSS}}</style>
+</head>
+<body>
+<article class="markdown-body" data-md2x-body>{{BODY}}</article>
+{{MD2X_BRIDGE}}
+</body>
+</html>

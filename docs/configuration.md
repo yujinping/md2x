@@ -76,6 +76,22 @@ md2x render: invalid theme "amoled" (want auto, light or dark)
 
 `bundle` 不做校验：除上面那几个否定词外，任何值都当 `true`，所以 `bundle = flase` 会静默失效。
 
+## 临时忽略配置（--no-config）
+
+`md2x render --no-config` 会完全跳过配置加载：不读 `$MD2X_CONFIG`、`$XDG_CONFIG_HOME`、`~/.config`、`os.UserConfigDir()`，`template` / `theme` / `diagram` 只用命令行值与内置默认值。
+
+这是给宿主（比如编辑器右栏预览）的正式契约：宿主不应当依赖用户机器上的模板和主题，否则同一份 Markdown 在不同机器上产物不同。
+
+```bash
+md2x render /abs/doc.md -o - --embed --theme dark --meta=stderr --no-config --root /abs/workspace
+```
+
+注意：
+
+- `--no-config` 只影响当前这一次调用，不修改、不迁移配置文件；
+- 它不改变 `md2x config` 的行为——`config` 命令仍然是用来查看配置的，会照常读取；
+- `MD2X_CONFIG=/dev/null` 的旧绕行方式仍然可用，但正式场景请用 `--no-config`。
+
 ## 三个常用场景
 
 **1. 个人默认：目录册 + 深色**
@@ -189,5 +205,5 @@ MD2X_CONFIG=/dev/null md2x render doc.md -o /tmp/doc.html
 
 ## 还不支持
 
-- 没有 `--config` 参数，项目级配置只能通过 `MD2X_CONFIG` 环境变量指定；
+- 没有 `--config` 参数（指定另一份配置文件），项目级配置只能通过 `MD2X_CONFIG` 环境变量指定；忽略配置用 `--no-config`；
 - 不支持按目录层级叠加配置（例如仓库根一份、子目录再覆盖一份）。

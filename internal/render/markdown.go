@@ -49,6 +49,10 @@ type bodyResult struct {
 // name is used for the title fallback and, when BaseDir is empty, to resolve
 // relative assets.
 func Markdown(src []byte, name string, opts Options) (*Result, error) {
+	linkMode, err := effectiveLinkMode(opts)
+	if err != nil {
+		return nil, err
+	}
 	doc, err := convertBody(src, name, opts)
 	if err != nil {
 		return nil, err
@@ -58,13 +62,17 @@ func Markdown(src []byte, name string, opts Options) (*Result, error) {
 	hasMermaid := doc.HasMermaid
 	warnings := doc.Warnings
 
-	tpl, err := LoadTemplate(opts.Template)
+	templateSpec := opts.Template
+	if opts.Embed && strings.TrimSpace(templateSpec) == "" {
+		templateSpec = "embed"
+	}
+	tpl, err := LoadTemplate(templateSpec)
 	if err != nil {
 		return nil, err
 	}
 	// The built-in templates print {{TITLE}} above the body. Drop a leading H1
 	// that merely repeats it, otherwise the page shows the same title twice.
-	if doc.LeadingEnd > 0 && strings.Contains(tpl.HTML, "{{TITLE}}") && sameHeading(doc.LeadingText, title) {
+	if !opts.Embed && doc.LeadingEnd > 0 && strings.Contains(tpl.HTML, "{{TITLE}}") && sameHeading(doc.LeadingText, title) {
 		out = strings.TrimLeft(out[doc.LeadingEnd:], "\r\n\t ")
 	}
 	if doc.HasBakedDiagram {
@@ -78,15 +86,23 @@ func Markdown(src []byte, name string, opts Options) (*Result, error) {
 		docPath = filepath.Base(name)
 	}
 
+	theme := opts.Theme
+	if opts.Embed {
+		theme = embedTheme(opts.Theme)
+	}
 	to := TemplateOptions{
 		Title:      title,
 		DocPath:    docPath,
-		Theme:      opts.Theme,
+		Theme:      theme,
 		FullWidth:  opts.FullWidth,
 		Vars:       opts.Vars,
 		TOC:        toc,
 		DocTree:    opts.DocTree,
 		HasMermaid: hasMermaid,
+		Embed:      opts.Embed,
+	}
+	if opts.Embed {
+		to.Bridge = bridgeScript(md2x.Version, theme, linkMode)
 	}
 	if hasMermaid {
 		js, elk, err := mermaidJS(doc.Source)
@@ -106,13 +122,16 @@ func Markdown(src []byte, name string, opts Options) (*Result, error) {
 		return nil, err
 	}
 	return &Result{
-		HTML:        []byte(full),
-		Title:       title,
-		Kind:        "markdown",
-		Warnings:    warnings,
-		HasMermaid:  hasMermaid,
-		Headings:    headings,
-		UsesDocTree: strings.Contains(tpl.HTML, "{{DOC_TREE}}"),
+		HTML:            []byte(full),
+		Title:           title,
+		Kind:            "markdown",
+		Warnings:        warnings,
+		HasMermaid:      hasMermaid,
+		Headings:        headings,
+		UsesDocTree:     strings.Contains(tpl.HTML, "{{DOC_TREE}}"),
+		DiagramMode:     diagramModeOrAuto(opts.Diagram),
+		DiagramBaked:    doc.HasBakedDiagram,
+		DiagramFallback: hasMermaid,
 	}, nil
 }
 
@@ -153,9 +172,29 @@ func convertBody(src []byte, name string, opts Options) (*bodyResult, error) {
 	}
 	out := buf.String()
 
+	checker, err := newRootChecker(opts.Root, opts.StrictRoot)
+	if err != nil {
+		return nil, err
+	}
+
+	linkMode, err := effectiveLinkMode(opts)
+	if err != nil {
+		return nil, err
+	}
+
 	warnings := make([]string, 0, 4)
-	out, warnings = inlineImages(out, baseDir, warnings)
-	if opts.RewriteLinks {
+	out, warnings, err = inlineImages(out, baseDir, checker, warnings)
+	if err != nil {
+		return nil, err
+	}
+	if linkMode == LinkModeMessage {
+		var linkWarnings []string
+		out, linkWarnings, err = markMessageLinks(out, baseDir, checker)
+		if err != nil {
+			return nil, err
+		}
+		warnings = append(warnings, linkWarnings...)
+	} else if opts.RewriteLinks {
 		out = rewriteMarkdownLinks(out)
 	}
 
@@ -235,10 +274,16 @@ func titleFromName(name string) string {
 	return base
 }
 
-func inlineImages(doc, baseDir string, warnings []string) (string, []string) {
-	const maxBytes = 25 << 20
+// MaxImageBytes is the per-image inlining limit shared with capabilities.
+const MaxImageBytes = 25 << 20
+
+func inlineImages(doc, baseDir string, checker *rootChecker, warnings []string) (string, []string, error) {
+	var firstErr error
 	seen := map[string]string{}
 	out := imgRE.ReplaceAllStringFunc(doc, func(tag string) string {
+		if firstErr != nil {
+			return tag
+		}
 		m := imgRE.FindStringSubmatch(tag)
 		if len(m) != 5 {
 			return tag
@@ -265,6 +310,14 @@ func inlineImages(doc, baseDir string, warnings []string) (string, []string) {
 		if !filepath.IsAbs(path) {
 			path = filepath.Join(baseDir, filepath.FromSlash(clean))
 		}
+		if !checker.allows(path) {
+			if err := checker.escapeError("asset", clean); err != nil {
+				firstErr = err
+				return tag
+			}
+			warnings = append(warnings, "asset outside root: "+clean)
+			return tag
+		}
 		if data, ok := seen[path]; ok {
 			return `<img` + m[1] + `src="` + data + `"` + m[4] + `>`
 		}
@@ -273,7 +326,7 @@ func inlineImages(doc, baseDir string, warnings []string) (string, []string) {
 			warnings = append(warnings, "image not found: "+clean)
 			return tag
 		}
-		if info.Size() > maxBytes {
+		if info.Size() > MaxImageBytes {
 			warnings = append(warnings, fmt.Sprintf("image skipped (>25MB): %s", clean))
 			return tag
 		}
@@ -291,7 +344,29 @@ func inlineImages(doc, baseDir string, warnings []string) (string, []string) {
 		seen[path] = uri
 		return `<img` + m[1] + `src="` + uri + `"` + m[4] + `>`
 	})
-	return out, warnings
+	return out, warnings, firstErr
+}
+
+// effectiveLinkMode applies the embed default without overriding an explicit
+// --link-mode=html.
+func effectiveLinkMode(opts Options) (string, error) {
+	mode, err := NormalizeLinkMode(opts.LinkMode)
+	if err != nil {
+		return "", NewError(CodeUsage, err.Error(), nil)
+	}
+	if opts.Embed && strings.TrimSpace(opts.LinkMode) == "" {
+		return LinkModeMessage, nil
+	}
+	return mode, nil
+}
+
+// diagramModeOrAuto normalizes the requested diagram mode for the metadata.
+// The CLI validates the flag before rendering; library callers get auto.
+func diagramModeOrAuto(mode string) string {
+	if normalized, err := NormalizeDiagramMode(mode); err == nil {
+		return normalized
+	}
+	return "auto"
 }
 
 func rewriteMarkdownLinks(doc string) string {

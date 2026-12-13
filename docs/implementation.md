@@ -57,6 +57,25 @@ md2x render README.md --template docs --var accent=#2f6feb --json
 
 默认输出：输入文件同目录、扩展名换成 `.html`。`-o -` 把 HTML 写到 stdout（此时不能配 `--json`）。
 
+宿主嵌入相关参数（全部 opt-in，不传时输出与旧版一致）：
+
+| 参数 | 说明 |
+| --- | --- |
+| `--embed` | 无外壳完整页面：无顶栏/品牌/目录/主题按钮/SEO 元信息，主题固定，注入 bridge；默认 `--link-mode=message` 与 16 MiB 上限 |
+| `--meta stderr` | stdout 只写 HTML，stderr 写一行元数据 JSON；与 `--json` 互斥 |
+| `--no-config` | 跳过 `config.Load()`，不吃 `$MD2X_CONFIG` / XDG / UserConfigDir |
+| `--root` / `--strict-root` | 本地图片与链接的解析边界；越界默认 warning 且不读取，strict 返回 `root_escape` |
+| `--max-output` | 输出上限，接受字节数与 `KiB/MiB/GiB`、`KB/MB/GB`；超限返回 `output_too_large` |
+| `--no-network` | 不主动请求外部资源，外链原样保留 |
+| `--link-mode html\|message` | message 时本地 `.md/.markdown/.dbml` 链接带 `data-md2x-href` 交给 bridge |
+| `--fragment` | 预留，v1 返回 `unsupported` |
+
+```bash
+md2x render /abs/doc.md -o - --embed --theme dark --meta=stderr --no-config --root /abs/workspace
+```
+
+`--meta=stderr` 的元数据：`ok`、`command`、`version`、`kind`、`title`、`bytes`、`sha256`、`warnings`、`has_mermaid`、`headings`、`tables`、`diagram{mode,baked,fallback}`、`embed`、`link_mode`、`elapsed_ms`。失败时 stdout 为空，stderr 一行错误 JSON（含 `code`），退出码 `2`（用法）或 `1`（其余）。
+
 ```json
 {"ok":true,"command":"render","input":"/abs/a.md","output":"/abs/a.html","kind":"markdown","title":"A","bytes":12345,"headings":6,"has_mermaid":true,"warnings":[]}
 ```
@@ -154,6 +173,25 @@ md2x config --json     # 一行 JSON
 
 `file` 为空表示没有配置文件；`sources` 区分 `file` 与 `default`；`candidates` 是完整搜索顺序，`used` 标出实际读取的那份。配置未设置的 `template` 在 `values` 里是空串（由命令决定：单文件 `sample`、文件夹 `catalog`）。`bundle` 默认 `true`——`Load` 在没有配置文件时也返回默认值，否则文件夹预览会意外退回逐页。
 
+### capabilities
+
+```bash
+md2x capabilities --json
+```
+
+```json
+{"ok":true,"command":"capabilities","version":"1.8.11","go":"go1.25.1","platform":"darwin/arm64",
+ "bridge_version":1,
+ "features":{"render":true,"preview":true,"pdf":true,"dbml":true,"embed":true,"meta_stderr":true,
+             "no_config":true,"root":true,"strict_root":true,"max_output":true,"no_network":true,
+             "link_mode_message":true,"fragment":false,"sanitize":false,"serve":false},
+ "templates":["sample","docs","catalog","paper","embed"],
+ "diagram_modes":["auto","d2","svg","mermaid"],
+ "limits":{"max_image_bytes":26214400,"max_output_bytes":16777216}}
+```
+
+宿主要按 `features` 判断能力，不要比较版本号。命令不读用户配置、不触发渲染。`bridge_version` 只在不兼容地修改 postMessage 协议时才递增。
+
 ### templates / version / skill
 
 ```bash
@@ -167,7 +205,7 @@ md2x skill install --force    # 覆盖版本更新的本地副本
 
 `skill install` 会把当前二进制版本写进 frontmatter 的 `metadata.version`。安装前读已安装副本的版本：比当前二进制新时输出 `skipped: true` 并保留原文件（人类可读模式在 stderr 提示），只有 `--force` 才覆盖——避免拿旧版 md2x 装回旧 skill。
 
-退出码：`0` 成功，`1` 渲染/IO 失败，`2` 用法错误。`--json` 模式下错误也输出一行 JSON：`{"ok":false,"command":"...","error":"..."}`。
+退出码：`0` 成功，`1` 渲染/IO 失败，`2` 用法错误。`--json` 模式下错误也输出一行 JSON：`{"ok":false,"command":"...","error":"..."}`；可分类的失败额外带 `code`（`usage` / `input` / `render` / `config` / `root_escape` / `output_too_large` / `dependency_missing` / `unsupported`）与可选 `details`。
 
 参数可以放在位置参数前后：`md2x render a.md -o a.html --json` 与 `md2x render -o a.html --json a.md` 等价。
 
@@ -205,6 +243,15 @@ md2x skill install --force    # 覆盖版本更新的本地副本
 - Chrome 可用 `MD2X_CHROME` 指定；D2 可用 `MD2X_D2` 指定。CI/无 Chrome 环境自动回落，不阻断测试。
 - **D2 以外部 CLI 集成，不链接 `d2lib`**：D2 库会引入 20+ 模块并把二进制推到 25–30MB，还会跟 D2 API 版本耦合；外部 CLI 让 md2x 保持小体积、可独立审计，未安装时自动回退。实测 D2 v0.10.1：v1.2 文档中 9 张 flowchart 走 D2，其余 15 张走 Chrome SVG，产物 0 运行时、1.7MB。
 - D2 主题固定为中性灰（`--theme=1`）与深色（`--theme=200`），模块色由 md2x 写进 D2 源码、不读取模板 CSS 变量；D2 SVG 会去掉 XML 声明并写入 viewBox 对应的自然宽高。页面把 SVG 缩放到正文列宽（`diagramCSS` 注入的样式与脚本），图下 `−`/百分比/`+` 控件在 50%–400% 之间缩放，放大时容器才启用 `overflow:auto` 并支持拖拽平移，避免默认出现横向滚动条。
+
+### 嵌入式预览（--embed）
+
+- 内置模板 `templates/embed/`：只有 `<article class="markdown-body" data-md2x-body>`，`html/body` 零 margin、透明背景，`.markdown-body` 不设宽度上限；不引入 highlight.js，代码块与 `sample` 一致。
+- `FillTemplate` 在 embed 下跳过 `InjectHeadMeta`（只保留模板自带的 generator meta），把 `{{MD2X_BRIDGE}}` 换成 bridge；用户模板没有该占位符时在 `</body>` 前补注入。
+- `internal/render/embed.go`：`rootChecker`（`filepath.Abs` + `EvalSymlinks` 前缀比较）、`markMessageLinks`（只处理 `<a href>`，锚点/外链/mailto 分流）、`bridgeScript`（ready/height/link/theme，不用 fetch/XHR/WebSocket/localStorage）。
+- `--theme auto` 在 embed 下解析为 `light`；主题只由 `data-theme` 与父页面消息决定。
+- 嵌入不改变 `WithUnsafe`：原始 HTML 仍原样输出，宿主负责 sandbox 与 CSP。
+- DBML 暂不支持 embed，返回 `unsupported`。
 
 ### DBML
 
@@ -286,6 +333,10 @@ CI：
 - [x] Mermaid 图在构建期烘焙为浅/深双主题 SVG（Chrome），flowchart 在有 `d2` 时转 D2；工具缺失时回退运行时且不中断导出。
 - [x] `md2x preview <file> --no-open` 输出路径可直接给浏览器。
 - [x] `skills/mdx/SKILL.md` 含 frontmatter、命令决策表、JSON 契约、排错。
+- [x] `md2x render a.md -o - --embed --meta=stderr` stdout 为纯 HTML、stderr 为单行元数据；`sha256` 与输出一致；页面无顶栏/品牌/SEO，bridge 在真实浏览器里回传 ready/height 并响应主题切换与本地链接点击。
+- [x] `--root` 越界（`../`、绝对路径、symlink）默认 warning 且不读取；`--strict-root` 返回 `root_escape` 且不写出 HTML。
+- [x] `--max-output` 超限返回 `output_too_large`，stdout 为空、目标文件不写入。
+- [x] `md2x capabilities --json` 含 `features`/`templates`/`limits`/`bridge_version`，且不依赖用户配置。
 - [x] `md2x pdf a.md --json` 输出合法 JSON：`pages`、`browser`、`outline:true`、`tagged:true`，PDF 用 PDFKit 打开有 3 级书签、页码正确、内页链接可跳转。
 - [x] 无浏览器时 `md2x pdf` 返回 `1` 且错误里带安装提示；`--check` 只报告路径。
 - [x] `--paper A3 --landscape` 输出 1191×842 pt，`--no-outline` 的 PDF 没有 `/Outlines`，`-o -` 输出以 `%PDF-` 开头。

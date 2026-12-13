@@ -2,15 +2,20 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
+	"time"
 
 	md2x "github.com/yujinping/md2x"
 	"github.com/yujinping/md2x/internal/config"
@@ -26,6 +31,7 @@ Usage:
   md2x pdf <file|dir> [flags]
   md2x preview <file|dir> [flags]
   md2x templates [--json]
+  md2x capabilities [--json]
   md2x config [--json]
   md2x skill <show|install> [flags]
   md2x version [--json]
@@ -41,6 +47,8 @@ Examples:
   md2x pdf README.md --paper A4 --json
   md2x preview docs/ --json --no-open
   md2x preview README.md
+  md2x capabilities --json
+  md2x render doc.md -o - --embed --theme dark --meta=stderr --no-config --root .
   md2x config --json
 `
 
@@ -62,6 +70,8 @@ func run(args []string) int {
 		return cmdPreview(args[1:])
 	case "templates":
 		return cmdTemplates(args[1:])
+	case "capabilities":
+		return cmdCapabilities(args[1:])
 	case "config":
 		return cmdConfig(args[1:])
 	case "skill":
@@ -129,9 +139,23 @@ func newFlagSet(name string) *flag.FlagSet {
 	return fs
 }
 
+// errorPayload keeps the historical {ok,command,error} shape and appends the
+// stable code/details fields when the renderer classified the failure.
+func errorPayload(command string, err error) map[string]any {
+	payload := map[string]any{"ok": false, "command": command, "error": err.Error()}
+	code, details := render.ErrorInfo(err)
+	if code != "" {
+		payload["code"] = code
+	}
+	if len(details) > 0 {
+		payload["details"] = details
+	}
+	return payload
+}
+
 func flagError(command string, jsonMode bool, err error) int {
 	if jsonMode {
-		emitJSON(map[string]any{"ok": false, "command": command, "error": err.Error()})
+		emitJSON(errorPayload(command, err))
 	} else {
 		fmt.Fprintf(os.Stderr, "md2x %s: %v\n", command, err)
 	}
@@ -140,11 +164,18 @@ func flagError(command string, jsonMode bool, err error) int {
 
 func fail(command string, jsonMode bool, err error) int {
 	if jsonMode {
-		emitJSON(map[string]any{"ok": false, "command": command, "error": err.Error()})
+		emitJSON(errorPayload(command, err))
 	} else {
 		fmt.Fprintf(os.Stderr, "md2x %s: %v\n", command, err)
 	}
 	return 1
+}
+
+// emitStderrJSON writes one JSON line to stderr, used by --meta=stderr.
+func emitStderrJSON(v any) {
+	enc := json.NewEncoder(os.Stderr)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(v)
 }
 
 func emitJSON(v any) {
@@ -313,9 +344,129 @@ type renderPayload struct {
 	Refs       int      `json:"refs,omitempty"`
 	HasMermaid bool     `json:"has_mermaid,omitempty"`
 	Warnings   []string `json:"warnings"`
+	Embed      bool     `json:"embed,omitempty"`
+	LinkMode   string   `json:"link_mode,omitempty"`
+}
+
+// metaDiagram mirrors the diagram block of --meta=stderr.
+type metaDiagram struct {
+	Mode     string `json:"mode"`
+	Baked    bool   `json:"baked"`
+	Fallback bool   `json:"fallback"`
+}
+
+// metaPayload is the single-line JSON written to stderr by --meta=stderr.
+type metaPayload struct {
+	OK         bool        `json:"ok"`
+	Command    string      `json:"command"`
+	Version    string      `json:"version"`
+	Kind       string      `json:"kind"`
+	Title      string      `json:"title"`
+	Bytes      int         `json:"bytes"`
+	SHA256     string      `json:"sha256"`
+	Warnings   []string    `json:"warnings"`
+	HasMermaid bool        `json:"has_mermaid"`
+	Headings   int         `json:"headings"`
+	Tables     int         `json:"tables"`
+	Docs       int         `json:"docs,omitempty"`
+	Diagram    metaDiagram `json:"diagram"`
+	Embed      bool        `json:"embed"`
+	LinkMode   string      `json:"link_mode"`
+	ElapsedMS  int64       `json:"elapsed_ms"`
+}
+
+func newMetaPayload(res *render.Result, embed bool, linkMode string, elapsed time.Duration) metaPayload {
+	sum := sha256.Sum256(res.HTML)
+	mode := res.DiagramMode
+	if res.Kind == "dbml" {
+		mode = "none"
+	} else if mode == "" {
+		mode = "auto"
+	}
+	return metaPayload{
+		OK:         true,
+		Command:    "render",
+		Version:    md2x.Version,
+		Kind:       res.Kind,
+		Title:      res.Title,
+		Bytes:      len(res.HTML),
+		SHA256:     hex.EncodeToString(sum[:]),
+		Warnings:   nonNil(res.Warnings),
+		HasMermaid: res.HasMermaid,
+		Headings:   res.Headings,
+		Tables:     res.Tables,
+		Diagram: metaDiagram{
+			Mode:     mode,
+			Baked:    res.DiagramBaked,
+			Fallback: res.DiagramFallback,
+		},
+		Embed:     embed,
+		LinkMode:  linkMode,
+		ElapsedMS: elapsed.Milliseconds(),
+	}
+}
+
+// parseByteSize accepts raw bytes or a binary/decimal unit suffix:
+// "1048576", "512KiB", "8MiB", "16MB". Case-insensitive.
+func parseByteSize(s string) (int64, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0, nil
+	}
+	i := 0
+	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+		i++
+	}
+	if i == 0 {
+		return 0, fmt.Errorf("invalid size %q (want bytes or a KiB/MiB/GiB suffix)", s)
+	}
+	n, err := strconv.ParseInt(s[:i], 10, 64)
+	if err != nil || n < 0 {
+		return 0, fmt.Errorf("invalid size %q", s)
+	}
+	var mult int64 = 1
+	switch strings.ToLower(strings.TrimSpace(s[i:])) {
+	case "", "b":
+	case "kib":
+		mult = 1 << 10
+	case "mib":
+		mult = 1 << 20
+	case "gib":
+		mult = 1 << 30
+	case "tib":
+		mult = 1 << 40
+	case "kb":
+		mult = 1000
+	case "mb":
+		mult = 1000 * 1000
+	case "gb":
+		mult = 1000 * 1000 * 1000
+	case "tb":
+		mult = 1000 * 1000 * 1000 * 1000
+	default:
+		return 0, fmt.Errorf("invalid size unit in %q (want B, KiB/MiB/GiB or KB/MB/GB)", s)
+	}
+	if n > math.MaxInt64/mult {
+		return 0, fmt.Errorf("size %q is too large", s)
+	}
+	return n * mult, nil
+}
+
+// metaStderrRequested scans raw args so usage errors also honor --meta=stderr.
+func metaStderrRequested(args []string) bool {
+	for i, arg := range args {
+		if arg == "--meta=stderr" || arg == "-meta=stderr" {
+			return true
+		}
+		if (arg == "--meta" || arg == "-meta") && i+1 < len(args) && args[i+1] == "stderr" {
+			return true
+		}
+	}
+	return false
 }
 
 func cmdRender(args []string) int {
+	start := time.Now()
 	fs := newFlagSet("render")
 	var (
 		output    string
@@ -328,6 +479,16 @@ func cmdRender(args []string) int {
 		sourceTyp string
 		vars      kvFlag
 		excludes  stringList
+
+		embed      bool
+		fragment   bool
+		metaMode   string
+		noConfig   bool
+		rootDir    string
+		strictRoot bool
+		maxSize    string
+		noNetwork  bool
+		linkMode   string
 	)
 	fs.StringVar(&output, "o", "", "output HTML path, or - for stdout")
 	fs.StringVar(&output, "output", "", "output HTML path, or - for stdout")
@@ -340,6 +501,15 @@ func cmdRender(args []string) int {
 	fs.StringVar(&sourceTyp, "type", "auto", "auto, markdown or dbml")
 	fs.Var(&vars, "var", "template CSS variable override, key=value (repeatable)")
 	fs.Var(&excludes, "exclude", "skip a file or directory when rendering a folder (repeatable)")
+	fs.BoolVar(&embed, "embed", false, "render the host-embed page (no site chrome, bridge injected)")
+	fs.BoolVar(&fragment, "fragment", false, "reserved for a later release")
+	fs.StringVar(&metaMode, "meta", "off", "stderr: write one JSON metadata line to stderr, HTML to stdout")
+	fs.BoolVar(&noConfig, "no-config", false, "ignore the user config file")
+	fs.StringVar(&rootDir, "root", "", "bound local image and link resolution to this directory")
+	fs.BoolVar(&strictRoot, "strict-root", false, "fail instead of warn on resources outside --root")
+	fs.StringVar(&maxSize, "max-output", "", "output size cap (bytes, KiB/MiB/GiB, KB/MB/GB); 0 = unlimited")
+	fs.BoolVar(&noNetwork, "no-network", false, "never fetch external resources")
+	fs.StringVar(&linkMode, "link-mode", "", "html, or message for host-bridged local links")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, `Usage: md2x render <file|dir> [flags]
 
@@ -349,7 +519,7 @@ self-contained HTML file; the default output is <dir>.html.
 Flags:
   -o, --output <path>   output path; "-" writes HTML to stdout
       --theme <name>    auto (default), light, dark
-      --template <name> docs, catalog, paper, or a path (default: config or sample)
+      --template <name> docs, catalog, paper, embed, or a path (default: config or sample)
       --diagram <mode>  auto (default), d2, svg or mermaid
       --title <text>    override the title
       --full-width      remove the reading-width cap
@@ -359,78 +529,170 @@ Flags:
                         repeatable, relative to the input folder ("drafts/", "*.dbml")
       --json            print one JSON object
 
+Embedded preview (for iframes):
+      --embed           no top bar/brand/TOC/theme button; forced theme; postMessage bridge;
+                        defaults to --link-mode=message and a 16 MiB output cap
+      --meta stderr     keep stdout pure HTML, write one JSON metadata line to stderr
+      --no-config       ignore ~/.config/md2x/config.toml and $MD2X_CONFIG
+      --root <dir>      only read images/links inside dir; escapes are warnings
+      --strict-root     turn root escapes into a root_escape error
+      --max-output <n>  output cap ("0" = unlimited; 8MiB, 16MB, 1048576 also accepted)
+      --no-network      never fetch external resources (URLs stay untouched)
+      --link-mode <m>   html (default), or message to bridge local .md/.dbml links
+
 Default output is the input path with a .html extension.
 Defaults for --template/--theme come from ~/.config/md2x/config.toml; flags win.`)
 	}
+	metaStderr := metaStderrRequested(args)
+	report := func(code int, err error) int {
+		if metaStderr {
+			emitStderrJSON(errorPayload("render", err))
+			return code
+		}
+		if code == 2 {
+			return flagError("render", jsonRequested(args), err)
+		}
+		return fail("render", jsonMode, err)
+	}
+
 	positional, err := parseFlags(fs, args)
 	if err != nil {
-		return flagError("render", jsonRequested(args), err)
+		return report(2, err)
 	}
 	if len(positional) != 1 {
-		return flagError("render", jsonMode, errors.New("exactly one input file is required"))
+		return report(2, errors.New("exactly one input file is required"))
 	}
-	if err := applyConfigDefaults(fs, &template, &theme, &diagram); err != nil {
-		return fail("render", jsonMode, err)
+	if fragment {
+		return report(2, render.NewError(render.CodeUnsupported, "--fragment is not implemented in v1", nil))
+	}
+	switch strings.ToLower(strings.TrimSpace(metaMode)) {
+	case "", "off":
+		metaMode = "off"
+	case "stderr":
+		metaMode = "stderr"
+	default:
+		return report(2, fmt.Errorf("invalid --meta value %q (want stderr or off)", metaMode))
+	}
+	if metaMode == "stderr" && jsonMode {
+		return report(2, errors.New("--meta=stderr cannot be combined with --json"))
+	}
+	if strictRoot && strings.TrimSpace(rootDir) == "" {
+		return report(2, errors.New("--strict-root requires --root"))
+	}
+	if !noConfig {
+		if err := applyConfigDefaults(fs, &template, &theme, &diagram); err != nil {
+			return report(1, err)
+		}
 	}
 	theme, err = normalizedTheme(theme)
 	if err != nil {
-		return flagError("render", jsonMode, err)
+		return report(2, err)
+	}
+	if embed {
+		// An embedded page must look the same everywhere; auto resolves to light.
+		if theme == "auto" {
+			theme = "light"
+		}
 	}
 	diagram, err = normalizedDiagram(diagram)
 	if err != nil {
-		return flagError("render", jsonMode, err)
+		return report(2, err)
 	}
+	mode, err := render.NormalizeLinkMode(linkMode)
+	if err != nil {
+		return report(2, err)
+	}
+	if embed && !flagWasSet(fs, "link-mode") {
+		mode = render.LinkModeMessage
+	}
+	limit, err := parseByteSize(maxSize)
+	if err != nil {
+		return report(2, err)
+	}
+	if limit == 0 && embed && strings.TrimSpace(maxSize) == "" {
+		limit = render.DefaultEmbedMaxSize
+	}
+
 	input := positional[0]
 	if input != "-" {
 		if info, statErr := os.Stat(input); statErr == nil && info.IsDir() {
-			return cmdAggregate(input, output, template, theme, diagram, title, fullWidth, jsonMode, vars, excludes)
+			if embed {
+				return report(2, errors.New("--embed requires a single file, not a directory"))
+			}
+			if strings.TrimSpace(rootDir) != "" || strictRoot {
+				return report(2, errors.New("--root/--strict-root apply to single-file renders"))
+			}
+			if flagWasSet(fs, "link-mode") && mode == render.LinkModeMessage {
+				return report(2, errors.New("--link-mode=message applies to single-file renders"))
+			}
+			return cmdAggregate(input, output, template, theme, diagram, title, fullWidth, jsonMode, vars, excludes, metaMode, limit)
 		}
 	}
 	kind, err := detectKind(input, sourceTyp)
 	if err != nil {
-		return flagError("render", jsonMode, err)
+		return report(2, err)
+	}
+	if embed && kind == "dbml" {
+		return report(1, render.NewError(render.CodeUnsupported, "--embed is not supported for DBML yet", map[string]string{"kind": "dbml"}))
 	}
 	if output == "" {
-		output = defaultOutput(input, kind)
+		if metaMode == "stderr" {
+			output = "-"
+		} else {
+			output = defaultOutput(input, kind)
+		}
 	}
 	if jsonMode && output == "-" {
-		return flagError("render", true, errors.New("--json cannot be combined with stdout output"))
+		return report(2, errors.New("--json cannot be combined with stdout output"))
 	}
 	data, name, err := readInput(input, kind)
 	if err != nil {
-		return fail("render", jsonMode, err)
+		return report(1, err)
 	}
 	opts := render.Options{
-		Template:  template,
-		Theme:     theme,
-		Vars:      map[string]string(vars),
-		FullWidth: fullWidth,
-		Title:     title,
-		Diagram:   diagram,
+		Template:   template,
+		Theme:      theme,
+		Vars:       map[string]string(vars),
+		FullWidth:  fullWidth,
+		Title:      title,
+		Diagram:    diagram,
+		Embed:      embed,
+		Fragment:   fragment,
+		Root:       rootDir,
+		StrictRoot: strictRoot,
+		LinkMode:   mode,
+		MaxOutput:  limit,
+		NoNetwork:  noNetwork,
 	}
 	if input != "-" {
 		opts.BaseDir = filepath.Dir(input)
 	}
 	res, err := render.Bytes(data, name, opts)
 	if err != nil {
-		return fail("render", jsonMode, err)
+		return report(1, err)
+	}
+	if limit > 0 && int64(len(res.HTML)) > limit {
+		return report(1, render.NewError(render.CodeOutputTooLarge,
+			fmt.Sprintf("output is %d bytes, over the %d-byte limit", len(res.HTML), limit),
+			map[string]string{"bytes": strconv.Itoa(len(res.HTML)), "limit": strconv.FormatInt(limit, 10)}))
 	}
 	if output == "-" {
 		if _, err := os.Stdout.Write(res.HTML); err != nil {
-			return fail("render", jsonMode, err)
-		}
-		if !jsonMode {
-			return 0
+			return report(1, err)
 		}
 	}
 	if output != "-" {
 		if err := writeHTML(output, res.HTML); err != nil {
-			return fail("render", jsonMode, err)
+			return report(1, err)
 		}
 	}
 	absOutput := output
 	if output != "-" {
 		absOutput, _ = filepath.Abs(output)
+	}
+	if metaMode == "stderr" {
+		emitStderrJSON(newMetaPayload(res, embed, mode, time.Since(start)))
+		return 0
 	}
 	if jsonMode {
 		payload := renderPayload{
@@ -446,6 +708,10 @@ Defaults for --template/--theme come from ~/.config/md2x/config.toml; flags win.
 			Refs:       res.Refs,
 			HasMermaid: res.HasMermaid,
 			Warnings:   nonNil(res.Warnings),
+			Embed:      embed,
+		}
+		if embed {
+			payload.LinkMode = mode
 		}
 		emitJSON(payload)
 	} else if output != "-" {
@@ -597,9 +863,31 @@ Defaults for --template/--theme come from ~/.config/md2x/config.toml; flags win.
 
 // cmdAggregate merges a folder into one self-contained HTML file. It reuses the
 // render command's flags so "md2x render docs/ -o docs.html" is the obvious entry.
-func cmdAggregate(input, output, template, theme, diagram, title string, fullWidth, jsonMode bool, vars kvFlag, excludes stringList) int {
+// aggregateMeta is the --meta=stderr payload for a folder bundle.
+func aggregateMeta(res *render.AggregateResult, diagram string) metaPayload {
+	sum := sha256.Sum256(res.HTML)
+	fallback := res.HasMermaid
+	mode := diagram
+	if mode == "" {
+		mode = "auto"
+	}
+	return metaPayload{
+		OK: true, Command: "render", Version: md2x.Version, Kind: "bundle",
+		Title: res.Title, Bytes: len(res.HTML), SHA256: hex.EncodeToString(sum[:]),
+		Warnings: nonNil(res.Warnings), HasMermaid: res.HasMermaid,
+		Headings: res.Headings, Docs: res.Docs,
+		Diagram:  metaDiagram{Mode: mode, Fallback: fallback},
+		LinkMode: render.LinkModeHTML,
+	}
+}
+
+func cmdAggregate(input, output, template, theme, diagram, title string, fullWidth, jsonMode bool, vars kvFlag, excludes stringList, metaMode string, maxOutput int64) int {
 	if output == "" {
-		output = defaultBundleOutput(input)
+		if metaMode == "stderr" {
+			output = "-"
+		} else {
+			output = defaultBundleOutput(input)
+		}
 	}
 	if jsonMode && output == "-" {
 		return flagError("render", true, errors.New("--json cannot be combined with stdout output"))
@@ -616,9 +904,18 @@ func cmdAggregate(input, output, template, theme, diagram, title string, fullWid
 	if err != nil {
 		return fail("render", jsonMode, err)
 	}
+	if maxOutput > 0 && int64(len(res.HTML)) > maxOutput {
+		return fail("render", jsonMode, render.NewError(render.CodeOutputTooLarge,
+			fmt.Sprintf("output is %d bytes, over the %d-byte limit", len(res.HTML), maxOutput),
+			map[string]string{"bytes": strconv.Itoa(len(res.HTML)), "limit": strconv.FormatInt(maxOutput, 10)}))
+	}
 	if output == "-" {
 		if _, err := os.Stdout.Write(res.HTML); err != nil {
 			return fail("render", jsonMode, err)
+		}
+		if metaMode == "stderr" {
+			emitStderrJSON(aggregateMeta(res, diagram))
+			return 0
 		}
 		if !jsonMode {
 			return 0
@@ -630,6 +927,10 @@ func cmdAggregate(input, output, template, theme, diagram, title string, fullWid
 			return fail("render", jsonMode, err)
 		}
 		absOutput, _ = filepath.Abs(output)
+	}
+	if metaMode == "stderr" {
+		emitStderrJSON(aggregateMeta(res, diagram))
+		return 0
 	}
 	if jsonMode {
 		emitJSON(renderPayload{
@@ -785,6 +1086,71 @@ func cmdTemplates(args []string) int {
 	fmt.Printf("%-10s %-18s %s\n", "ID", "NAME", "DESCRIPTION")
 	for _, t := range list {
 		fmt.Printf("%-10s %-18s %s\n", t.ID, t.Name, t.Description)
+	}
+	return 0
+}
+
+func cmdCapabilities(args []string) int {
+	fs := newFlagSet("capabilities")
+	jsonMode := fs.Bool("json", false, "print one JSON object")
+	fs.Usage = func() {
+		fmt.Fprintln(os.Stderr, `Usage: md2x capabilities [--json]
+
+Reports the features, built-in templates, protocol version and built-in limits
+of this binary so a host can probe capabilities instead of parsing versions.
+Does not read the user config or render anything.`)
+	}
+	positional, err := parseFlags(fs, args)
+	if err != nil {
+		return flagError("capabilities", jsonRequested(args), err)
+	}
+	if len(positional) > 0 {
+		return flagError("capabilities", *jsonMode, errors.New("capabilities takes no arguments"))
+	}
+	features := map[string]bool{
+		"render":            true,
+		"preview":           true,
+		"pdf":               true,
+		"dbml":              true,
+		"embed":             true,
+		"meta_stderr":       true,
+		"no_config":         true,
+		"root":              true,
+		"strict_root":       true,
+		"max_output":        true,
+		"no_network":        true,
+		"link_mode_message": true,
+		"fragment":          false,
+		"sanitize":          false,
+		"serve":             false,
+	}
+	limits := map[string]int64{
+		"max_image_bytes":  render.MaxImageBytes,
+		"max_output_bytes": render.DefaultEmbedMaxSize,
+	}
+	if *jsonMode {
+		emitJSON(map[string]any{
+			"ok":             true,
+			"command":        "capabilities",
+			"version":        md2x.Version,
+			"go":             runtime.Version(),
+			"platform":       runtime.GOOS + "/" + runtime.GOARCH,
+			"bridge_version": render.BridgeVersion,
+			"features":       features,
+			"templates":      render.BuiltinTemplates(),
+			"diagram_modes":  []string{"auto", "d2", "svg", "mermaid"},
+			"limits":         limits,
+		})
+		return 0
+	}
+	fmt.Printf("md2x %s (%s %s)\n", md2x.Version, runtime.GOOS, runtime.GOARCH)
+	fmt.Printf("bridge protocol: v%d\n", render.BridgeVersion)
+	fmt.Println("templates:", strings.Join(render.BuiltinTemplates(), ", "))
+	fmt.Println("diagram modes: auto, d2, svg, mermaid")
+	fmt.Printf("limits: image %d bytes, embed output %d bytes\n", render.MaxImageBytes, render.DefaultEmbedMaxSize)
+	fmt.Println("features:")
+	for _, name := range []string{"render", "preview", "pdf", "dbml", "embed", "meta_stderr", "no_config", "root", "strict_root", "max_output", "no_network", "link_mode_message", "fragment", "sanitize", "serve"} {
+		fmt.Printf("  %-18s %v\n", name, features[name])
 	}
 	return 0
 }

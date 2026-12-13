@@ -28,6 +28,22 @@ type Options struct {
 	// RewriteLinks maps relative .md/.markdown/.dbml links to the .html files
 	// a folder preview writes (a.md -> a.md.html, b.dbml -> b.dbml.html).
 	RewriteLinks bool
+	// Embed renders the host-embed page: no site chrome, a concrete theme, the
+	// postMessage bridge, and message link mode.
+	Embed bool
+	// Fragment is reserved for a later release and rejected by the CLI.
+	Fragment bool
+	// Root bounds local image and link resolution. Empty means no boundary.
+	Root string
+	// StrictRoot turns a root escape into an error instead of a warning.
+	StrictRoot bool
+	// LinkMode is html (default) or message (local Markdown/DBML links carry
+	// data-md2x-href for the embed bridge).
+	LinkMode string
+	// MaxOutput caps the produced HTML in bytes. 0 means unlimited.
+	MaxOutput int64
+	// NoNetwork guarantees external URLs are never fetched by md2x.
+	NoNetwork bool
 }
 
 // Result is the in-memory output of one render.
@@ -41,4 +57,10 @@ type Result struct {
 	Tables      int
 	Refs        int
 	UsesDocTree bool // template has a {{DOC_TREE}} slot
+	// DiagramMode is the normalized --diagram mode that produced the page.
+	DiagramMode string // auto | d2 | svg | mermaid
+	// DiagramBaked reports that at least one diagram was baked into static SVG.
+	DiagramBaked bool
+	// DiagramFallback reports that Mermaid runtime rendering is still needed.
+	DiagramFallback bool
 }

@@ -34,6 +34,9 @@ func DBMLFile(path string, opts Options) (*Result, error) {
 
 // DBML renders DBML bytes as a self-contained schema page.
 func DBML(src []byte, name string, opts Options) (*Result, error) {
+	if opts.Embed {
+		return nil, NewError(CodeUnsupported, "--embed is not supported for DBML yet", map[string]string{"kind": "dbml"})
+	}
 	schema, err := dbml.Parse(src)
 	if err != nil {
 		return nil, fmt.Errorf("dbml: %w", err)

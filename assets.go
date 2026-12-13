@@ -12,5 +12,5 @@ import "embed"
 // Version is the CLI version reported by md2x version.
 const Version = "1.8.10"
 
-//go:embed templates/sample templates/docs templates/catalog templates/paper templates/assets skills/mdx
+//go:embed templates/sample templates/docs templates/catalog templates/paper templates/embed templates/assets skills/mdx
 var Assets embed.FS

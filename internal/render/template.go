@@ -38,7 +38,7 @@ type Template struct {
 	Meta TemplateMeta
 }
 
-var builtinTemplates = []string{"sample", "docs", "catalog", "paper"}
+var builtinTemplates = []string{"sample", "docs", "catalog", "paper", "embed"}
 
 // BuiltinTemplates returns the IDs of the templates embedded in the binary.
 func BuiltinTemplates() []string {
@@ -163,6 +163,10 @@ type TemplateOptions struct {
 	HasMermaid  bool
 	MermaidJS   string
 	MermaidELK  string
+	// Embed drops SEO metadata and injects the host bridge.
+	Embed bool
+	// Bridge is the ready-made <script> block for embedded pages.
+	Bridge string
 }
 
 // FillTemplate replaces every supported placeholder. Placeholders in the user
@@ -248,12 +252,25 @@ func FillTemplate(t *Template, body string, opts TemplateOptions) (string, error
 
 	out = strings.ReplaceAll(out, "{{BODY}}", body)
 
+	bridge := strings.TrimSpace(opts.Bridge)
+	if opts.Embed {
+		out = strings.ReplaceAll(out, "{{MD2X_BRIDGE}}", bridge)
+	} else {
+		out = strings.ReplaceAll(out, "{{MD2X_BRIDGE}}", "")
+	}
+
 	// Head metadata goes in last, once the body is known: the description quotes
-	// the first prose of the page itself.
-	out = InjectHeadMeta(out, opts.Title, excerpt(body, metaDescRunes))
+	// the first prose of the page itself. Embedded pages deliberately carry only
+	// the generator tag their template declares.
+	if !opts.Embed {
+		out = InjectHeadMeta(out, opts.Title, excerpt(body, metaDescRunes))
+	}
 
 	if opts.HasMermaid {
 		out = injectBeforeBodyEnd(out, mermaidBlock(opts.MermaidJS, opts.MermaidELK))
+	}
+	if opts.Embed && bridge != "" && !strings.Contains(t.HTML, "{{MD2X_BRIDGE}}") {
+		out = injectBeforeBodyEnd(out, "\n"+bridge+"\n")
 	}
 	return out, nil
 }

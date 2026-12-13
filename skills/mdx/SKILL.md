@@ -47,6 +47,8 @@ DSH Web 会给每个 shell 会话注入 `DSH_WEB_URL`。先判断：
 | 图表策略 | 追加 `--diagram auto\|d2\|svg\|mermaid` |
 | 换模板 | 追加 `--template docs`、`--template catalog` 或 `--template paper` |
 | 看内置模板 | `md2x templates --json` |
+| 探测二进制能力（不解析版本号） | `md2x capabilities --json` |
+| 宿主 iframe 嵌入页（无外壳 + bridge） | `md2x render <file> -o - --embed --theme dark --meta=stderr --no-config --root <dir>` |
 | 导出 PDF（带书签/标签/目录跳转） | `md2x pdf <file> -o <out.pdf> --json` |
 | 整个文件夹导出一本 PDF | `md2x pdf <dir> -o <out.pdf> --json` |
 | 改纸张 / 横向 | 追加 `--paper A4\|A3\|A5\|Letter\|210x297`、`--landscape` |
@@ -67,6 +69,21 @@ DSH Web 会给每个 shell 会话注入 `DSH_WEB_URL`。先判断：
 - 用户说「发给别人只要一个文件」「把整个目录合成一个 HTML」时，`md2x preview <dir>` 已经默认满足；要落在指定路径就再用 `md2x render <dir> -o <out.html>`（`kind:"bundle"`，默认输出 `<dir>.html`）。
 - 图表默认 `--diagram auto`：flowchart/graph 在 PATH 有 `d2` 时自动转 D2 渲染；其余 Mermaid 用本机 Chrome 烘成静态 SVG；工具缺失或渲染失败自动回退 Mermaid 运行时。`--diagram mermaid` 可强制保留运行时，`svg` 强制烘焙（不转 D2）。
 - **D2 是外部 CLI，不随 md2x 安装**（md2x 不链接 d2lib）。需要 D2 布局时先 `brew install d2`，或从 https://github.com/d2lang/d2/releases 下载二进制放进 PATH；`MD2X_D2` 可指定路径。实测 v0.10.1。没有 d2 时 flowchart 仍会用 Chrome 烘焙成 Mermaid SVG。
+
+## 嵌入式预览（供宿主程序调用）
+
+给编辑器/桌面客户端在 sandbox iframe 里预览时用，不要把结果贴进对话：
+
+```bash
+md2x render /abs/doc.md -o - --embed --theme dark --meta=stderr --no-config --root /abs/workspace
+```
+
+- stdout 是完整 HTML，stderr 是一行元数据 JSON（`bytes`、`sha256`、`warnings`、`diagram`、`embed`、`link_mode`）；
+- `--embed` 去掉顶栏/品牌/目录/主题按钮/SEO，主题固定（`auto` → `light`），注入 `md2x:ready/height/link/theme` bridge；本地 `.md` 链接默认走 `--link-mode=message`；
+- `--root` 限制本地图片与链接的读取边界，越界默认不读取并 warning，`--strict-root` 才报 `root_escape`；
+- `--max-output` 限制产物体积（`16MiB` 这类单位可用），超限报 `output_too_large`；
+- `--no-config` 隔离用户配置，宿主应始终带上；
+- 页面仍是完整 HTML 且保留 Markdown 原始 HTML，宿主必须用 `sandbox="allow-scripts"` 且不要加 `allow-same-origin`。
 
 ## JSON 契约
 
