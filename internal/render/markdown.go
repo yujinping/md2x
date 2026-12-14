@@ -117,10 +117,11 @@ func Markdown(src []byte, name string, opts Options) (*Result, error) {
 		}
 	}
 
-	full, err := FillTemplate(tpl, out, to)
+	full, fillWarnings, err := FillTemplate(tpl, out, to)
 	if err != nil {
 		return nil, err
 	}
+	warnings = append(warnings, fillWarnings...)
 	return &Result{
 		HTML:            []byte(full),
 		Title:           title,

@@ -172,17 +172,14 @@ type TemplateOptions struct {
 // FillTemplate replaces every supported placeholder. Placeholders in the user
 // body are deliberately not expanded: {{BODY}} is inserted last so a document
 // that literally contains "{{TITLE}}" keeps showing that text.
-func FillTemplate(t *Template, body string, opts TemplateOptions) (string, error) {
+func FillTemplate(t *Template, body string, opts TemplateOptions) (string, []string, error) {
 	if !strings.Contains(t.HTML, "{{BODY}}") {
-		return "", fmt.Errorf("template %s is missing {{BODY}}", t.ID)
+		return "", nil, fmt.Errorf("template %s is missing {{BODY}}", t.ID)
 	}
 
 	title := html.EscapeString(opts.Title)
 	theme := normalizeTheme(opts.Theme)
-	varsCSS, err := varsCSS(t.Meta, opts.Vars)
-	if err != nil {
-		return "", err
-	}
+	var warnings []string
 
 	githubCSS := mustAsset("templates/assets/github-markdown.min.css")
 	atomCSS := mustAsset("templates/assets/atom-one-dark.min.css")
@@ -234,21 +231,35 @@ func FillTemplate(t *Template, body string, opts TemplateOptions) (string, error
 		"{{THEME_LOCK}}", theme,
 		"{{DOC_TREE}}", opts.DocTree,
 		"{{PRINT_TOC}}", printTOC,
-		"{{VARS_CSS}}", varsCSS,
 	)
 	out := replacer.Replace(stripPlaceholderComments(t.HTML))
 
-	// Direct {{VAR_ACCENT}} substitutions, before the body is injected.
+	// Direct {{VAR_ACCENT}} substitutions, before the body is injected. Keys
+	// consumed here are excluded from the VARS_CSS block below so the override
+	// is not written twice.
+	consumed := map[string]bool{}
 	for key, spec := range t.Meta.Vars {
 		ph := "{{VAR_" + strings.ToUpper(key) + "}}"
-		if strings.Contains(out, ph) {
-			val := spec.Default
-			if v, ok := opts.Vars[key]; ok {
-				val = sanitizeVarValue(v)
-			}
-			out = strings.ReplaceAll(out, ph, val)
+		if !strings.Contains(out, ph) {
+			continue
 		}
+		val := spec.Default
+		if v, ok := opts.Vars[key]; ok {
+			consumed[key] = true
+			if validVarValue(strings.TrimSpace(v)) {
+				val = strings.TrimSpace(v)
+			} else {
+				warnings = append(warnings, fmt.Sprintf("template variable %q rejected: unsafe value %q", key, v))
+			}
+		}
+		out = strings.ReplaceAll(out, ph, val)
 	}
+
+	// Per-theme --var overrides land here, after placeholders so a consumed key
+	// is not emitted twice.
+	varsCSS, varWarnings := varsCSS(t.Meta, opts.Vars, consumed)
+	warnings = append(warnings, varWarnings...)
+	out = strings.ReplaceAll(out, "{{VARS_CSS}}", varsCSS)
 
 	out = strings.ReplaceAll(out, "{{BODY}}", body)
 
@@ -272,7 +283,7 @@ func FillTemplate(t *Template, body string, opts TemplateOptions) (string, error
 	if opts.Embed && bridge != "" && !strings.Contains(t.HTML, "{{MD2X_BRIDGE}}") {
 		out = injectBeforeBodyEnd(out, "\n"+bridge+"\n")
 	}
-	return out, nil
+	return out, warnings, nil
 }
 
 // stripPlaceholderComments drops template comments that mention a placeholder.
@@ -337,48 +348,135 @@ var (
 	templateCommentRE = regexp.MustCompile(`(?s)<!--.*?-->|/\*.*?\*/`)
 )
 
-func varsCSS(meta TemplateMeta, overrides map[string]string) (string, error) {
-	if len(meta.Vars) == 0 {
+// varTarget is one parsed --var override: the template variable name plus the
+// optional theme scope it applies to. An empty Theme keeps the legacy meaning
+// (declared for both :root and the dark block).
+type varTarget struct {
+	Theme string
+	Name  string
+}
+
+// parseVarKey accepts "key", "dark.key" / "light.key" and "key@dark" /
+// "key@light". The dotted form is the documented spelling.
+func parseVarKey(raw string) varTarget {
+	key := strings.TrimSpace(raw)
+	for _, theme := range []string{"dark", "light"} {
+		if strings.HasPrefix(key, theme+".") {
+			return varTarget{Theme: theme, Name: strings.TrimPrefix(key, theme+".")}
+		}
+		if strings.HasSuffix(key, "@"+theme) {
+			return varTarget{Theme: theme, Name: strings.TrimSuffix(key, "@"+theme)}
+		}
+	}
+	return varTarget{Name: key}
+}
+
+// validVarValue reports whether a --var value is safe to paste into a CSS
+// declaration. The template contract is "one declaration, no escape": anything
+// that could close the block or open a new rule is rejected instead of being
+// silently stripped, so the caller learns about it from the warnings.
+func validVarValue(v string) bool {
+	if v == "" || len(v) > 200 {
+		return false
+	}
+	if strings.ContainsAny(v, ";{}<>") {
+		return false
+	}
+	for _, r := range v {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+// varsCSS renders --var overrides into CSS. Unscoped keys keep their historical
+// behaviour and are written to both :root and html[data-theme="dark"]; keys
+// scoped with a theme land only in that theme's block. Unknown names and
+// unsafe values are skipped and reported as warnings.
+func varsCSS(meta TemplateMeta, overrides map[string]string, consumed map[string]bool) (string, []string) {
+	if len(meta.Vars) == 0 || len(overrides) == 0 {
 		return "", nil
 	}
-	keys := make([]string, 0, len(meta.Vars))
-	for k := range meta.Vars {
+	keys := make([]string, 0, len(overrides))
+	for k := range overrides {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
 
-	var decl strings.Builder
-	for _, key := range keys {
-		val, ok := overrides[key]
-		if !ok {
+	var warnings []string
+	rootVals := map[string]string{}
+	darkVals := map[string]string{}
+	for _, raw := range keys {
+		target := parseVarKey(raw)
+		if target.Name == "" {
+			warnings = append(warnings, fmt.Sprintf("template variable %q rejected: empty name", raw))
 			continue
 		}
-		if !cssVarName.MatchString(key) {
-			return "", fmt.Errorf("invalid template variable name %q", key)
-		}
-		val = sanitizeVarValue(val)
-		if val == "" {
+		if _, ok := meta.Vars[target.Name]; !ok {
+			warnings = append(warnings, fmt.Sprintf("unknown template variable %q ignored", raw))
 			continue
 		}
-		decl.WriteString("\n  --")
-		decl.WriteString(strings.ReplaceAll(key, "_", "-"))
-		decl.WriteString(": ")
-		decl.WriteString(val)
-		decl.WriteString(";")
+		if !cssVarName.MatchString(target.Name) {
+			warnings = append(warnings, fmt.Sprintf("template variable %q rejected: invalid name", raw))
+			continue
+		}
+		if target.Theme == "" && consumed[target.Name] {
+			// Already substituted into a {{VAR_X}} placeholder.
+			continue
+		}
+		val := strings.TrimSpace(overrides[raw])
+		if !validVarValue(val) {
+			warnings = append(warnings, fmt.Sprintf("template variable %q rejected: unsafe value %q", raw, val))
+			continue
+		}
+		name := "--" + strings.ReplaceAll(target.Name, "_", "-")
+		switch target.Theme {
+		case "dark":
+			darkVals[name] = val
+		case "light":
+			rootVals[name] = val
+		default:
+			rootVals[name] = val
+			darkVals[name] = val
+		}
 	}
-	if decl.Len() == 0 {
-		return "", nil
+	if len(rootVals) == 0 && len(darkVals) == 0 {
+		return "", warnings
 	}
-	return "\n/* 用户自定义变量 */\n:root {" + decl.String() + "\n}\nhtml[data-theme=\"dark\"] {" + decl.String() + "\n}\n", nil
+
+	var b strings.Builder
+	b.WriteString("\n/* 用户自定义变量 */\n")
+	if len(rootVals) > 0 {
+		b.WriteString(":root {")
+		b.WriteString(declBlock(rootVals))
+		b.WriteString("\n}\n")
+	}
+	if len(darkVals) > 0 {
+		b.WriteString("html[data-theme=\"dark\"] {")
+		b.WriteString(declBlock(darkVals))
+		b.WriteString("\n}\n")
+	}
+	return b.String(), warnings
 }
 
-func sanitizeVarValue(v string) string {
-	v = strings.TrimSpace(v)
-	if len(v) > 200 {
-		v = v[:200]
+// declBlock renders "--name: value;" declarations sorted by name, matching the
+// layout varsCSS shipped before per-theme overrides existed.
+func declBlock(vals map[string]string) string {
+	names := make([]string, 0, len(vals))
+	for name := range vals {
+		names = append(names, name)
 	}
-	v = strings.NewReplacer(";", "", "{", "", "}", "", "\n", " ", "\r", " ").Replace(v)
-	return strings.TrimSpace(v)
+	sort.Strings(names)
+	var b strings.Builder
+	for _, name := range names {
+		b.WriteString("\n  ")
+		b.WriteString(name)
+		b.WriteString(": ")
+		b.WriteString(vals[name])
+		b.WriteString(";")
+	}
+	return b.String()
 }
 
 func mustAsset(name string) string {

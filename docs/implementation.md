@@ -61,7 +61,7 @@ md2x render README.md --template docs --var accent=#2f6feb --json
 
 | 参数 | 说明 |
 | --- | --- |
-| `--embed` | 无外壳完整页面：无顶栏/品牌/目录/主题按钮/SEO 元信息，主题固定，注入 bridge；默认 `--link-mode=message` 与 16 MiB 上限 |
+| `--embed` | 无外壳完整页面：无顶栏/品牌/目录/主题按钮/SEO 元信息，主题固定，注入 bridge；默认 `--link-mode=message` 与 16 MiB 上限；`--var dark.*` 可换宿主调色板 |
 | `--meta stderr` | stdout 只写 HTML，stderr 写一行元数据 JSON；与 `--json` 互斥 |
 | `--no-config` | 跳过 `config.Load()`，不吃 `$MD2X_CONFIG` / XDG / UserConfigDir |
 | `--root` / `--strict-root` | 本地图片与链接的解析边界；越界默认 warning 且不读取，strict 返回 `root_escape` |
@@ -249,6 +249,8 @@ md2x skill install --force    # 覆盖版本更新的本地副本
 - 内置模板 `templates/embed/`：只有 `<article class="markdown-body" data-md2x-body>`，`html/body` 零 margin、透明背景，`.markdown-body` 不设宽度上限；不引入 highlight.js，代码块与 `sample` 一致。
 - `FillTemplate` 在 embed 下跳过 `InjectHeadMeta`（只保留模板自带的 generator meta），把 `{{MD2X_BRIDGE}}` 换成 bridge；用户模板没有该占位符时在 `</body>` 前补注入。
 - `internal/render/embed.go`：`rootChecker`（`filepath.Abs` + `EvalSymlinks` 前缀比较）、`markMessageLinks`（只处理 `<a href>`，锚点/外链/mailto 分流）、`bridgeScript`（ready/height/link/theme，不用 fetch/XHR/WebSocket/localStorage）。
+- 宿主调色板：`templates/embed/template.json` 声明 `fg / fg_dim / border / code_bg / accent / doc_font_size`；`--var dark.code_bg=#393942`（或 `code_bg@dark`）只写进 `html[data-theme="dark"]`，`light.*` 只写 `:root`，不带作用域仍写两块。未知变量和含 `;{}<>` 的值被拒绝并进 `warnings`（`validVarValue` 白名单，不再静默剥离字符）。不传 `--var` 时 embed HTML 的 CSS/调色板与 1.8.11 逐字节一致。
+- bridge 的 `md2x:theme` 消息接受可选 `vars`：只接受 `--[a-z][a-z0-9-]*` 名字与不含 `;{}<>`、控制字符的值，用 `documentElement.style.setProperty` 即时应用；切到 light 时 `removeProperty` 清掉，不重渲染、不写 localStorage。老宿主只发 `theme` 仍工作，`bridge_version` 不变。
 - `--theme auto` 在 embed 下解析为 `light`；主题只由 `data-theme` 与父页面消息决定。
 - 嵌入不改变 `WithUnsafe`：原始 HTML 仍原样输出，宿主负责 sandbox 与 CSP。
 - DBML 暂不支持 embed，返回 `unsupported`。

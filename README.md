@@ -113,7 +113,7 @@ bridge 协议（父页面用 `event.source === iframe.contentWindow` 校验；sa
 | 方向 | 消息 |
 | --- | --- |
 | iframe → parent | `md2x:ready {version, theme, embed, bridge_version}`、`md2x:height {height}`、`md2x:link {href, kind, anchor, external}` |
-| parent → iframe | `md2x:theme {theme: "light" \| "dark"}` |
+| parent → iframe | `md2x:theme {theme: "light" \| "dark", vars?}`；`vars` 是 `{"--code-bg": "#393942"}` 形式的宿主调色板，只在 dark 下应用，切回 light 自动清除（名字须匹配 `--[a-z][a-z0-9-]*`，值含 `;{}<>` 会被忽略） |
 
 `md2x capabilities --json` 返回 `features`（含 `embed`、`meta_stderr`、`root` 等布尔值）、`templates`、`diagram_modes`、`bridge_version` 与 `limits`；命令本身不读配置、不渲染。
 
@@ -232,7 +232,11 @@ md2x templates --json
 
 ```bash
 md2x render README.md --template docs --var accent=#2f6feb
+md2x render doc.md --embed --theme dark \
+  --var dark.fg=#ededef --var dark.border=#4d4d58 --var dark.code_bg=#393942
 ```
+
+`--var` 也接受主题作用域：`dark.key=value`（或 `key@dark`）只写进 `html[data-theme="dark"]`，`light.key=value` 只写进 `:root`；不带作用域时保持旧行为（两个块都写）。未知变量名与含 `;{}<>` 的值会被拒绝并出现在 `warnings` 里。`embed` 模板声明了 `fg` / `fg_dim` / `border` / `code_bg` / `accent` / `doc_font_size`，默认值就是内置亮暗两套调色板。
 
 ## DBML
 

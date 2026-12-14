@@ -208,6 +208,8 @@ func embedTheme(theme string) string {
 
 // bridgeScript builds the self-contained postMessage bridge injected into
 // embedded pages. It never touches localStorage and never fetches anything.
+// md2x:theme accepts an optional vars object with host palette overrides; the
+// vars are applied as inline custom properties and cleared on a light switch.
 func bridgeScript(version, theme, linkMode string) string {
 	return fmt.Sprintf(`<script>
 (function () {
@@ -247,6 +249,30 @@ func bridgeScript(version, theme, linkMode string) string {
     e.preventDefault();
     post({ type: 'md2x:link', href: href, kind: kindOf(href), anchor: anchorOf(href), external: false });
   }
+  var appliedVars = [];
+  var VAR_NAME_RE = /^--[a-z][a-z0-9-]*$/;
+  var VAR_BAD_RE = /[;{}<>]/;
+  var VAR_CTRL_RE = /[\u0000-\u001f\u007f]/;
+  function clearVars() {
+    for (var i = 0; i < appliedVars.length; i++) root.style.removeProperty(appliedVars[i]);
+    appliedVars = [];
+  }
+  function validVarValue(v) {
+    return typeof v === 'string' && v.length > 0 && v.length <= 200 &&
+      !VAR_BAD_RE.test(v) && !VAR_CTRL_RE.test(v);
+  }
+  function applyVars(vars) {
+    clearVars();
+    if (!vars || typeof vars !== 'object') return;
+    var names;
+    try { names = Object.keys(vars); } catch (e) { return; }
+    for (var i = 0; i < names.length; i++) {
+      var name = names[i], value = vars[name];
+      if (!VAR_NAME_RE.test(name) || !validVarValue(value)) continue;
+      root.style.setProperty(name, value);
+      appliedVars.push(name);
+    }
+  }
   function applyTheme(t) {
     if (t !== 'light' && t !== 'dark') return;
     root.setAttribute('data-theme', t);
@@ -255,7 +281,12 @@ func bridgeScript(version, theme, linkMode string) string {
   document.addEventListener('click', onClick, true);
   window.addEventListener('message', function (e) {
     if (!e || !e.data || e.data.type !== 'md2x:theme') return;
-    applyTheme(e.data.theme);
+    var t = e.data.theme;
+    if (t !== 'light' && t !== 'dark') return;
+    // Vars are host palette overrides for the dark theme; a light switch drops
+    // them so the built-in light palette stays exactly as rendered.
+    if (t === 'dark') applyVars(e.data.vars); else clearVars();
+    applyTheme(t);
   });
   function ready() {
     post({ type: 'md2x:ready', version: VERSION, theme: theme(), embed: true, bridge_version: %d });

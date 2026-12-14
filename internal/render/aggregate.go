@@ -186,10 +186,11 @@ func Aggregate(root string, opts AggregateOptions) (*AggregateResult, error) {
 		}
 	}
 
-	full, err := FillTemplate(tpl, body.String(), to)
+	full, fillWarnings, err := FillTemplate(tpl, body.String(), to)
 	if err != nil {
 		return nil, err
 	}
+	warnings = append(warnings, fillWarnings...)
 	return &AggregateResult{
 		HTML:       []byte(full),
 		Title:      title,

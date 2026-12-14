@@ -1,7 +1,7 @@
 {
   "name": "嵌入式预览",
   "description": "供宿主 iframe 使用的无外壳页面：固定主题、postMessage 桥接，由 --embed 自动选用",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "md2x",
   "vars": {
     "accent": {
@@ -14,6 +14,30 @@
       "label": "正文字号",
       "default": "15.5px",
       "hint": "带单位，如 15.5px / 17px"
+    },
+    "fg": {
+      "label": "正文色",
+      "default": "#1f2328",
+      "type": "color",
+      "hint": "正文与标题；暗色默认 #e6edf3"
+    },
+    "fg_dim": {
+      "label": "次要文字",
+      "default": "#59636e",
+      "type": "color",
+      "hint": "引用、脚注；暗色默认 #9198a1"
+    },
+    "border": {
+      "label": "边框",
+      "default": "#d1d9e0",
+      "type": "color",
+      "hint": "表格线、hr、引用边线；暗色默认 #30363d"
+    },
+    "code_bg": {
+      "label": "代码底",
+      "default": "#f6f8fa",
+      "type": "color",
+      "hint": "代码块、表头、kbd；暗色默认 #161b22"
     }
   }
 }

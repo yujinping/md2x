@@ -527,6 +527,53 @@ func captureRunBoth(t *testing.T, args ...string) (string, string, int) {
 	return outBuf.String(), errBuf.String(), code
 }
 
+func TestCLIEmbedThemeScopedVar(t *testing.T) {
+	dir := t.TempDir()
+	input := filepath.Join(dir, "a.md")
+	if err := os.WriteFile(input, []byte("# Hi\n\ntext\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stdout, stderr, code := captureRunBoth(t, "render", input, "-o", "-", "--embed",
+		"--theme", "dark", "--var", "dark.code_bg=#393942", "--no-config")
+	if code != 0 {
+		t.Fatalf("exit = %d, stderr=%s", code, stderr)
+	}
+	if strings.Count(stdout, "#393942") != 1 {
+		t.Fatalf("scoped value appears %d times, want 1", strings.Count(stdout, "#393942"))
+	}
+	i := strings.Index(stdout, "/* 用户自定义变量 */")
+	if i < 0 || !strings.Contains(stdout[i:], `html[data-theme="dark"] {`) || strings.Contains(stdout[i:], ":root {") {
+		t.Fatalf("override block is not dark-scoped: %q", stdout[max(0, i):])
+	}
+
+	// An unsafe value is reported through --json warnings and never emitted.
+	out := filepath.Join(dir, "out.html")
+	stdout, stderr, code = captureRunBoth(t, "render", input, "-o", out, "--embed",
+		"--theme", "dark", "--var", "dark.border=red;}body{display:none", "--json", "--no-config")
+	if code != 0 {
+		t.Fatalf("exit = %d, stderr=%s", code, stderr)
+	}
+	if !strings.HasPrefix(strings.TrimSpace(stdout), "{") {
+		t.Fatalf("stdout is not a JSON object: %.80q", stdout)
+	}
+	var payload struct {
+		Warnings []string `json:"warnings"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &payload); err != nil {
+		t.Fatalf("stdout is not JSON: %v (%q)", err, stdout)
+	}
+	if len(payload.Warnings) != 1 || !strings.Contains(payload.Warnings[0], "rejected") {
+		t.Fatalf("warnings = %v", payload.Warnings)
+	}
+	html, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(html), "body{display:none") {
+		t.Error("unsafe value reached the output file")
+	}
+}
+
 func TestCLIEmbedMetaStderr(t *testing.T) {
 	dir := t.TempDir()
 	input := filepath.Join(dir, "a.md")
